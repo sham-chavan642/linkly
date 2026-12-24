@@ -1,5 +1,6 @@
 package com.smarturl.common;
 
+import jakarta.validation.ConstraintViolationException;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,8 +18,15 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<Map<String, String>> validation(MethodArgumentNotValidException exception) {
         FieldError error = exception.getBindingResult().getFieldErrors().stream().findFirst().orElse(null);
-        String message = error == null ? "Request validation failed." : error.getDefaultMessage();
+        String message = error == null || error.getDefaultMessage() == null
+                ? "Request validation failed."
+                : error.getDefaultMessage();
         return ResponseEntity.badRequest().body(Map.of("message", message));
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    ResponseEntity<Map<String, String>> constraintViolation() {
+        return ResponseEntity.badRequest().body(Map.of("message", "Request parameters are invalid."));
     }
 
     @ExceptionHandler(BadCredentialsException.class)
@@ -33,7 +41,8 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<Map<String, String>> status(ResponseStatusException exception) {
-        return ResponseEntity.status(exception.getStatusCode()).body(Map.of("message", exception.getReason()));
+        String message = exception.getReason() == null ? "Request could not be completed." : exception.getReason();
+        return ResponseEntity.status(exception.getStatusCode()).body(Map.of("message", message));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

@@ -40,7 +40,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                 .password(user.getPasswordHash())
                                 .authorities("ROLE_USER")
                                 .build();
-                        if (jwtService.isValid(token, principal)) {
+                        if (jwtService.isValid(token, user.getEmail(), user.getTokenVersion())) {
                             var authentication = new UsernamePasswordAuthenticationToken(
                                     principal, null, principal.getAuthorities());
                             authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

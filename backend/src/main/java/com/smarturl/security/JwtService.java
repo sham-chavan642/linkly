@@ -27,10 +27,11 @@ public class JwtService {
         this.expirationMs = expirationMs;
     }
 
-    public String createToken(String email) {
+    public String createToken(String email, int tokenVersion) {
         Instant now = Instant.now();
         return Jwts.builder()
                 .subject(email)
+                .claim("ver", tokenVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusMillis(expirationMs)))
                 .signWith(signingKey)
@@ -41,9 +42,12 @@ public class JwtService {
         return claims(token).getSubject();
     }
 
-    public boolean isValid(String token, UserDetails user) {
+    public boolean isValid(String token, String email, int tokenVersion) {
         Claims tokenClaims = claims(token);
-        return user.getUsername().equals(tokenClaims.getSubject())
+        Integer claimVersion = tokenClaims.get("ver", Integer.class);
+        return email.equals(tokenClaims.getSubject())
+                && claimVersion != null
+                && claimVersion == tokenVersion
                 && tokenClaims.getExpiration().after(new Date());
     }
 

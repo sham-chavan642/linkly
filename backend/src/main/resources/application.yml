@@ -11,13 +11,15 @@ spring:
     password: ${DB_PASSWORD:smarturl-local}
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
     properties:
       hibernate:
         format_sql: false
         jdbc:
           time_zone: UTC
+  flyway:
+    enabled: true
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -29,3 +31,9 @@ app:
   public-base-url: ${PUBLIC_BASE_URL:http://localhost:8080}
   cors:
     allowed-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
@@ -28,6 +29,12 @@ public class UserEntity {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion;
+
     protected UserEntity() {
     }
 
@@ -40,6 +47,12 @@ public class UserEntity {
     @PrePersist
     void setCreatedAt() {
         createdAt = Instant.now();
+        updatedAt = createdAt;
+    }
+
+    @PreUpdate
+    void setUpdatedAt() {
+        updatedAt = Instant.now();
     }
 
     public Long getId() { return id; }
@@ -49,4 +62,6 @@ public class UserEntity {
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
     public Instant getCreatedAt() { return createdAt; }
+    public int getTokenVersion() { return tokenVersion; }
+    public void invalidateTokens() { tokenVersion++; }
 }

@@ -1,0 +1,122 @@
+package com.smarturl;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.TestPropertySource;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestPropertySource(properties = {
+        "spring.datasource.url=jdbc:h2:mem:smarturl-integration;MODE=MySQL;DB_CLOSE_DELAY=-1",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.flyway.enabled=false",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "app.jwt.secret=smarturl-integration-secret-with-more-than-32-bytes",
+        "app.public-base-url=http://localhost",
+        "app.cors.allowed-origin=http://localhost:5173"
+})
+class SmartUrlApiIntegrationTest {
+    @Autowired private TestRestTemplate restTemplate;
+    @LocalServerPort private int port;
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void registersCreatesTracksSearchesDisablesAndRevokesAccess() {
+        String email = "user-" + UUID.randomUUID() + "@example.com";
+        ResponseEntity<Map> registration = restTemplate.postForEntity(
+                url("/api/auth/register"),
+                Map.of("name", "Integration User", "email", email, "password", "correct-horse-42"),
+                Map.class);
+
+        assertEquals(HttpStatus.CREATED, registration.getStatusCode());
+        String token = (String) registration.getBody().get("token");
+        assertNotNull(token);
+
+        ResponseEntity<Map> link = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                authenticated(token, Map.of(
+                        "originalUrl", "http://localhost:" + port + "/actuator/health",
+                        "customAlias", "integration-link")),
+                Map.class);
+        assertEquals(HttpStatus.CREATED, link.getStatusCode());
+        Number id = (Number) link.getBody().get("id");
+
+        ResponseEntity<Map> list = restTemplate.exchange(
+                url("/api/urls?search=actuator&status=active&page=0&size=10"),
+                HttpMethod.GET,
+                authenticated(token, null),
+                Map.class);
+        assertEquals(HttpStatus.OK, list.getStatusCode());
+        assertEquals(1, ((List<?>) list.getBody().get("content")).size());
+
+        ResponseEntity<String> redirect = restTemplate.getForEntity(url("/integration-link"), String.class);
+        assertEquals(HttpStatus.OK, redirect.getStatusCode());
+        assertTrue(redirect.getBody().contains("UP"));
+
+        ResponseEntity<Map> history = restTemplate.exchange(
+                url("/api/urls/" + id + "/clicks?page=0&size=10"),
+                HttpMethod.GET,
+                authenticated(token, null),
+                Map.class);
+        assertEquals(1, ((List<?>) history.getBody().get("content")).size());
+
+        ResponseEntity<Map> analytics = restTemplate.exchange(
+                url("/api/analytics/summary"),
+                HttpMethod.GET,
+                authenticated(token, null),
+                Map.class);
+        assertEquals(HttpStatus.OK, analytics.getStatusCode());
+        assertEquals(1, analytics.getBody().get("totalClicks"));
+        assertEquals(1, analytics.getBody().get("weekClicks"));
+        assertEquals(1, ((List<?>) analytics.getBody().get("dailyClicks")).size());
+
+        ResponseEntity<Map> disabled = restTemplate.exchange(
+                url("/api/urls/" + id + "/active"),
+                HttpMethod.PATCH,
+                authenticated(token, Map.of("active", false)),
+                Map.class);
+        assertEquals(HttpStatus.OK, disabled.getStatusCode());
+        assertEquals(false, disabled.getBody().get("active"));
+
+        ResponseEntity<Void> logout = restTemplate.exchange(
+                url("/api/auth/logout"),
+                HttpMethod.POST,
+                authenticated(token, null),
+                Void.class);
+        assertEquals(HttpStatus.NO_CONTENT, logout.getStatusCode());
+
+        ResponseEntity<String> afterLogout = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.GET,
+                authenticated(token, null),
+                String.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, afterLogout.getStatusCode());
+    }
+
+    private HttpEntity<?> authenticated(String token, Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        return new HttpEntity<>(body, headers);
+    }
+
+    private String url(String path) {
+        return "http://localhost:" + port + path;
+    }
+}
