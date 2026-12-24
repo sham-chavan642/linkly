@@ -1,0 +1,190 @@
+package com.smarturl.url;
+
+import com.smarturl.url.UrlDtos.AnalyticsSummary;
+import com.smarturl.url.UrlDtos.CreateUrlRequest;
+import com.smarturl.url.UrlDtos.DailyClick;
+import com.smarturl.url.UrlDtos.UrlResponse;
+import com.smarturl.user.UserEntity;
+import com.smarturl.user.UserRepository;
+import jakarta.persistence.EntityNotFoundException;
+import java.net.URI;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Locale;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class ShortUrlService {
+    private static final int CODE_ATTEMPTS = 5;
+    private final ShortUrlRepository urlRepository;
+    private final ClickEventRepository clickEventRepository;
+    private final UserRepository userRepository;
+    private final ShortCodeGenerator codeGenerator;
+    private final String publicBaseUrl;
+
+    public ShortUrlService(
+            ShortUrlRepository urlRepository,
+            ClickEventRepository clickEventRepository,
+            UserRepository userRepository,
+            ShortCodeGenerator codeGenerator,
+            @Value("${app.public-base-url}") String publicBaseUrl) {
+        this.urlRepository = urlRepository;
+        this.clickEventRepository = clickEventRepository;
+        this.userRepository = userRepository;
+        this.codeGenerator = codeGenerator;
+        this.publicBaseUrl = publicBaseUrl.replaceAll("/+$", "");
+    }
+
+    @Transactional
+    public UrlResponse create(Long ownerId, CreateUrlRequest request) {
+        String destination = validateUrl(request.originalUrl());
+        if (request.expiresAt() != null && !request.expiresAt().isAfter(Instant.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expiration must be in the future.");
+        }
+        UserEntity owner = userRepository.findById(ownerId)
+                .orElseThrow(() -> new EntityNotFoundException("Account not found."));
+        String code = request.customAlias() == null || request.customAlias().isBlank()
+                ? generateUniqueCode()
+                : request.customAlias().trim();
+        if (urlRepository.existsByShortCode(code)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That short alias is already in use.");
+        }
+        try {
+            ShortUrl saved = urlRepository.saveAndFlush(new ShortUrl(owner, destination, code, request.expiresAt()));
+            return toResponse(saved, List.of());
+        } catch (DataIntegrityViolationException exception) {
+            if (request.customAlias() != null && !request.customAlias().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "That short alias is already in use.");
+            }
+            throw exception;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Page<UrlResponse> list(Long ownerId, Pageable pageable) {
+        Pageable safePage = PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), 50), pageable.getSort());
+        return urlRepository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId, safePage)
+                .map(url -> toResponse(url, List.of()));
+    }
+
+    @Transactional(readOnly = true)
+    public UrlResponse get(Long ownerId, Long id) {
+        ShortUrl url = ownedUrl(ownerId, id);
+        return toResponse(url, dailyClicks(clickEventRepository.dailyClicksByUrl(url.getId(), Instant.now().minus(30, ChronoUnit.DAYS))));
+    }
+
+    @Transactional
+    public UrlResponse updateAlias(Long ownerId, Long id, String alias) {
+        ShortUrl url = ownedUrl(ownerId, id);
+        if (!url.getShortCode().equals(alias) && urlRepository.existsByShortCode(alias)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That short alias is already in use.");
+        }
+        url.setShortCode(alias);
+        return toResponse(urlRepository.save(url), List.of());
+    }
+
+    @Transactional
+    public UrlResponse setActive(Long ownerId, Long id, boolean active) {
+        ShortUrl url = ownedUrl(ownerId, id);
+        url.setActive(active);
+        return toResponse(urlRepository.save(url), List.of());
+    }
+
+    @Transactional
+    public void delete(Long ownerId, Long id) {
+        ShortUrl url = ownedUrl(ownerId, id);
+        urlRepository.delete(url);
+    }
+
+    @Transactional
+    public String recordClick(String shortCode) {
+        ShortUrl url = urlRepository.findByShortCode(shortCode)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "This short link does not exist."));
+        if (!url.isActive()) {
+            throw new ResponseStatusException(HttpStatus.GONE, "This short link has been disabled.");
+        }
+        if (url.getExpiresAt() != null && !url.getExpiresAt().isAfter(Instant.now())) {
+            throw new ResponseStatusException(HttpStatus.GONE, "This short link has expired.");
+        }
+        url.addClick();
+        urlRepository.save(url);
+        clickEventRepository.save(new ClickEvent(url));
+        return url.getOriginalUrl();
+    }
+
+    @Transactional(readOnly = true)
+    public AnalyticsSummary summary(Long ownerId) {
+        Instant now = Instant.now();
+        List<UrlResponse> topLinks = urlRepository.findTopByOwnerId(ownerId, PageRequest.of(0, 5))
+                .stream().map(url -> toResponse(url, List.of())).toList();
+        long topClicks = topLinks.isEmpty() ? 0 : topLinks.get(0).clickCount();
+        return new AnalyticsSummary(
+                urlRepository.countByOwnerId(ownerId),
+                urlRepository.countUsableByOwnerId(ownerId, now),
+                urlRepository.countByOwnerIdAndExpiresAtBefore(ownerId, now),
+                urlRepository.sumClicksByOwnerId(ownerId),
+                clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(7, ChronoUnit.DAYS)),
+                clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(30, ChronoUnit.DAYS)),
+                topClicks,
+                dailyClicks(clickEventRepository.dailyClicksByOwner(ownerId, now.minus(30, ChronoUnit.DAYS))),
+                topLinks);
+    }
+
+    public String getPublicUrl(String shortCode) {
+        return publicBaseUrl + "/" + shortCode;
+    }
+
+    @Transactional(readOnly = true)
+    public Long getOwnerId(String email) {
+        return userRepository.findByEmail(email)
+                .orElseThrow(() -> new EntityNotFoundException("Account not found."))
+                .getId();
+    }
+
+    private ShortUrl ownedUrl(Long ownerId, Long id) {
+        return urlRepository.findByIdAndOwnerId(id, ownerId)
+                .orElseThrow(() -> new EntityNotFoundException("Link not found."));
+    }
+
+    private UrlResponse toResponse(ShortUrl url, List<DailyClick> dailyClicks) {
+        return new UrlResponse(url.getId(), url.getOriginalUrl(), url.getShortCode(),
+                getPublicUrl(url.getShortCode()), url.getClickCount(), url.isActive(),
+                url.getCreatedAt(), url.getExpiresAt(), dailyClicks);
+    }
+
+    private List<DailyClick> dailyClicks(List<Object[]> rows) {
+        return rows.stream().map(row -> new DailyClick(row[0].toString(), ((Number) row[1]).longValue())).toList();
+    }
+
+    private String generateUniqueCode() {
+        for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
+            String code = codeGenerator.generate();
+            if (!urlRepository.existsByShortCode(code)) return code;
+        }
+        throw new IllegalStateException("Could not allocate a unique short code. Please retry.");
+    }
+
+    private String validateUrl(String value) {
+        try {
+            URI uri = URI.create(value.trim());
+            String scheme = uri.getScheme();
+            if (scheme == null || !(scheme.toLowerCase(Locale.ROOT).equals("http")
+                    || scheme.toLowerCase(Locale.ROOT).equals("https"))
+                    || uri.getHost() == null || uri.getUserInfo() != null) {
+                throw new IllegalArgumentException();
+            }
+            return uri.toASCIIString();
+        } catch (IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid http or https URL.");
+        }
+    }
+}
