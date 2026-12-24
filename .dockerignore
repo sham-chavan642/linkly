@@ -1,0 +1,10 @@
+.git
+.github
+.env
+node_modules
+dist
+backend
+docs
+postman
+README.md
+*.log
