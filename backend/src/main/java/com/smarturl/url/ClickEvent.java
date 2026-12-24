@@ -41,4 +41,7 @@ public class ClickEvent {
     void setClickedAt() {
         clickedAt = Instant.now();
     }
+
+    public Long getId() { return id; }
+    public Instant getClickedAt() { return clickedAt; }
 }

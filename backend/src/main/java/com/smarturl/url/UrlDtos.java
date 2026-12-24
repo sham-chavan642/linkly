@@ -23,6 +23,8 @@ public final class UrlDtos {
 
     public record DailyClick(String day, long clicks) {}
 
+    public record ClickHistoryItem(Instant clickedAt) {}
+
     public record UrlResponse(
             Long id,
             String originalUrl,

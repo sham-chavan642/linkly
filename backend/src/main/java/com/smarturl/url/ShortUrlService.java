@@ -1,6 +1,7 @@
 package com.smarturl.url;
 
 import com.smarturl.url.UrlDtos.AnalyticsSummary;
+import com.smarturl.url.UrlDtos.ClickHistoryItem;
 import com.smarturl.url.UrlDtos.CreateUrlRequest;
 import com.smarturl.url.UrlDtos.DailyClick;
 import com.smarturl.url.UrlDtos.UrlResponse;
@@ -50,14 +51,14 @@ public class ShortUrlService {
         if (request.expiresAt() != null && !request.expiresAt().isAfter(Instant.now())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expiration must be in the future.");
         }
-        UserEntity owner = userRepository.findById(ownerId)
-                .orElseThrow(() -> new EntityNotFoundException("Account not found."));
         String code = request.customAlias() == null || request.customAlias().isBlank()
                 ? generateUniqueCode()
-                : request.customAlias().trim();
+                : validateAlias(request.customAlias().trim());
         if (urlRepository.existsByShortCode(code)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "That short alias is already in use.");
         }
+        UserEntity owner = userRepository.findById(ownerId)
+                .orElseThrow(() -> new EntityNotFoundException("Account not found."));
         try {
             ShortUrl saved = urlRepository.saveAndFlush(new ShortUrl(owner, destination, code, request.expiresAt()));
             return toResponse(saved, List.of());
@@ -70,9 +71,18 @@ public class ShortUrlService {
     }
 
     @Transactional(readOnly = true)
-    public Page<UrlResponse> list(Long ownerId, Pageable pageable) {
-        Pageable safePage = PageRequest.of(pageable.getPageNumber(), Math.min(pageable.getPageSize(), 50), pageable.getSort());
-        return urlRepository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId, safePage)
+    public Page<UrlResponse> list(Long ownerId, String query, String status, Pageable pageable) {
+        String normalizedStatus = status == null ? "all" : status.trim().toLowerCase(Locale.ROOT);
+        if (!List.of("all", "active", "expired", "disabled").contains(normalizedStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a valid link status filter.");
+        }
+        String normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (pageable.getPageNumber() > 10_000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Page number is out of range.");
+        }
+        Pageable safePage = PageRequest.of(Math.max(0, pageable.getPageNumber()),
+                Math.max(1, Math.min(pageable.getPageSize(), 50)));
+        return urlRepository.searchOwned(ownerId, normalizedQuery, normalizedStatus, Instant.now(), safePage)
                 .map(url -> toResponse(url, List.of()));
     }
 
@@ -82,14 +92,30 @@ public class ShortUrlService {
         return toResponse(url, dailyClicks(clickEventRepository.dailyClicksByUrl(url.getId(), Instant.now().minus(30, ChronoUnit.DAYS))));
     }
 
+    @Transactional(readOnly = true)
+    public Page<ClickHistoryItem> clickHistory(Long ownerId, Long id, Pageable pageable) {
+        ShortUrl url = ownedUrl(ownerId, id);
+        if (pageable.getPageNumber() > 10_000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Page number is out of range.");
+        }
+        Pageable safePage = PageRequest.of(Math.max(0, pageable.getPageNumber()),
+                Math.max(1, Math.min(pageable.getPageSize(), 100)));
+        return clickEventRepository.findAllByUrlIdOrderByClickedAtDesc(url.getId(), safePage)
+                .map(event -> new ClickHistoryItem(event.getClickedAt()));
+    }
+
     @Transactional
     public UrlResponse updateAlias(Long ownerId, Long id, String alias) {
         ShortUrl url = ownedUrl(ownerId, id);
         if (!url.getShortCode().equals(alias) && urlRepository.existsByShortCode(alias)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "That short alias is already in use.");
         }
-        url.setShortCode(alias);
-        return toResponse(urlRepository.save(url), List.of());
+        url.setShortCode(validateAlias(alias));
+        try {
+            return toResponse(urlRepository.saveAndFlush(url), List.of());
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That short alias is already in use.");
+        }
     }
 
     @Transactional
@@ -115,8 +141,9 @@ public class ShortUrlService {
         if (url.getExpiresAt() != null && !url.getExpiresAt().isAfter(Instant.now())) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link has expired.");
         }
-        url.addClick();
-        urlRepository.save(url);
+        if (urlRepository.registerClickIfUsable(url.getId(), Instant.now()) == 0) {
+            throw new ResponseStatusException(HttpStatus.GONE, "This short link is no longer available.");
+        }
         clickEventRepository.save(new ClickEvent(url));
         return url.getOriginalUrl();
     }
@@ -130,7 +157,7 @@ public class ShortUrlService {
         return new AnalyticsSummary(
                 urlRepository.countByOwnerId(ownerId),
                 urlRepository.countUsableByOwnerId(ownerId, now),
-                urlRepository.countByOwnerIdAndExpiresAtBefore(ownerId, now),
+                urlRepository.countExpiredByOwnerId(ownerId, now),
                 urlRepository.sumClicksByOwnerId(ownerId),
                 clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(7, ChronoUnit.DAYS)),
                 clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(30, ChronoUnit.DAYS)),
@@ -171,6 +198,13 @@ public class ShortUrlService {
             if (!urlRepository.existsByShortCode(code)) return code;
         }
         throw new IllegalStateException("Could not allocate a unique short code. Please retry.");
+    }
+
+    private String validateAlias(String alias) {
+        if (List.of("login", "register").contains(alias.toLowerCase(Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "That alias is reserved by SmartURL.");
+        }
+        return alias;
     }
 
     private String validateUrl(String value) {

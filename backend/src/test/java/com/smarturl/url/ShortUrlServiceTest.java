@@ -1,0 +1,100 @@
+package com.smarturl.url;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.smarturl.user.UserRepository;
+import com.smarturl.url.UrlDtos.CreateUrlRequest;
+import java.time.Instant;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+@ExtendWith(MockitoExtension.class)
+class ShortUrlServiceTest {
+    @Mock private ShortUrlRepository urlRepository;
+    @Mock private ClickEventRepository clickEventRepository;
+    @Mock private UserRepository userRepository;
+
+    private ShortUrlService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new ShortUrlService(urlRepository, clickEventRepository, userRepository,
+                new ShortCodeGenerator(), "https://short.example");
+    }
+
+    @Test
+    void rejectsNonHttpDestinationBeforeDatabaseAccess() {
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L, new CreateUrlRequest("javascript:alert(1)", null, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(urlRepository, userRepository);
+    }
+
+    @Test
+    void rejectsExpirationThatIsNotInTheFuture() {
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L,
+                        new CreateUrlRequest("https://example.com", null, Instant.now().minusSeconds(1))));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(urlRepository, userRepository);
+    }
+
+    @Test
+    void rejectsAliasesThatWouldShadowAuthenticationPages() {
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L,
+                        new CreateUrlRequest("https://example.com", "login", null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        verifyNoInteractions(urlRepository, userRepository);
+    }
+
+    @Test
+    void recordsOnlyClicksThatPassTheAtomicActiveAndExpiryCheck() {
+        ShortUrl url = mock(ShortUrl.class);
+        when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
+        when(url.isActive()).thenReturn(true);
+        when(url.getExpiresAt()).thenReturn(null);
+        when(url.getId()).thenReturn(12L);
+        when(url.getOriginalUrl()).thenReturn("https://example.com");
+        when(urlRepository.registerClickIfUsable(eq(12L), any(Instant.class))).thenReturn(1);
+
+        String destination = service.recordClick("code1234");
+
+        assertEquals("https://example.com", destination);
+        verify(clickEventRepository).save(any(ClickEvent.class));
+        verify(urlRepository, never()).save(any(ShortUrl.class));
+    }
+
+    @Test
+    void doesNotRecordEventWhenLinkBecomesUnavailableDuringClick() {
+        ShortUrl url = mock(ShortUrl.class);
+        when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
+        when(url.isActive()).thenReturn(true);
+        when(url.getExpiresAt()).thenReturn(null);
+        when(url.getId()).thenReturn(12L);
+        when(urlRepository.registerClickIfUsable(eq(12L), any(Instant.class))).thenReturn(0);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordClick("code1234"));
+
+        assertEquals(HttpStatus.GONE, error.getStatusCode());
+        verify(clickEventRepository, never()).save(any(ClickEvent.class));
+    }
+}

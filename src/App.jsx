@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   Activity, ArrowDown, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check,
   ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Copy, ExternalLink, Eye, EyeOff, Globe2,
-  LayoutDashboard, Link2, LoaderCircle, LogOut, Menu, Moon, MoreHorizontal, Plus, Search, Settings,
+  LayoutDashboard, Link2, LoaderCircle, LogOut, Menu, Moon, MoreHorizontal, Plus, Power, Search, Settings,
   ShieldCheck, Sparkles, Sun, Trash2, TrendingUp, Users, X, Zap,
 } from "lucide-react";
 import {
@@ -36,12 +36,16 @@ function App() {
     storage.setItem("smarturl-user", JSON.stringify(data.user));
     setUser(data.user);
   };
-  const logout = () => {
+  const clearSession = () => {
     localStorage.removeItem("smarturl-token");
     localStorage.removeItem("smarturl-user");
     sessionStorage.removeItem("smarturl-token");
     sessionStorage.removeItem("smarturl-user");
     setUser(null);
+  };
+  const logout = async () => {
+    await api.post("/auth/logout");
+    clearSession();
   };
   const onPublicRoute = !location.pathname.startsWith("/app");
 
@@ -50,12 +54,12 @@ function App() {
       <Route path="/" element={<Landing user={user} dark={dark} setDark={setDark} />} />
       <Route path="/login" element={tokenExists() ? <Navigate to="/app" replace /> : <AuthPage mode="login" onLogin={login} />} />
       <Route path="/register" element={tokenExists() ? <Navigate to="/app" replace /> : <AuthPage mode="register" onLogin={login} />} />
-      <Route path="/app" element={tokenExists() ? <AppShell user={user} setUser={setUser} onLogout={logout} dark={dark} setDark={setDark} /> : <Navigate to="/login" replace state={{ from: location }} />}>
+      <Route path="/app" element={tokenExists() ? <AppShell user={user} setUser={setUser} onLogout={logout} clearSession={clearSession} dark={dark} setDark={setDark} /> : <Navigate to="/login" replace state={{ from: location }} />}>
         <Route index element={<Dashboard />} />
         <Route path="links" element={<LinksPage />} />
         <Route path="links/:id" element={<LinkDetails />} />
         <Route path="analytics" element={<AnalyticsPage />} />
-        <Route path="settings" element={<SettingsPage user={user} setUser={setUser} />} />
+        <Route path="settings" element={<SettingsPage user={user} setUser={setUser} clearSession={clearSession} />} />
       </Route>
       <Route path="*" element={<Navigate to={onPublicRoute ? "/" : "/app"} replace />} />
     </Routes>
@@ -75,10 +79,16 @@ function Landing({ user, dark, setDark }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
   const shorten = async (event) => {
     event.preventDefault();
     setError("");
     setResult(null);
+    if (!user) {
+      sessionStorage.setItem("smarturl-pending-url", longUrl);
+      navigate("/login", { state: { notice: "Sign in to create your trackable short link." } });
+      return;
+    }
     setBusy(true);
     try {
       const { data } = await api.post("/urls", { originalUrl: longUrl });
@@ -147,6 +157,7 @@ function AuthPage({ mode, onLogin }) {
   const [error, setError] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
+  const [notice] = useState(location.state?.notice || "");
   const submit = async (event) => {
     event.preventDefault();
     setError("");
@@ -160,7 +171,8 @@ function AuthPage({ mode, onLogin }) {
     try {
       const { data } = await api.post(`/auth/${isRegister ? "register" : "login"}`, isRegister ? { name, email, password } : { email, password });
       onLogin(data, remember);
-      navigate(location.state?.from?.pathname || "/app", { replace: true });
+      const hasPendingUrl = Boolean(sessionStorage.getItem("smarturl-pending-url"));
+      navigate(hasPendingUrl ? "/app/links" : location.state?.from?.pathname || "/app", { replace: true });
     } catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
   };
@@ -180,6 +192,7 @@ function AuthPage({ mode, onLogin }) {
         </aside>
         <section className="auth-form-panel"><div className="auth-form-wrap">
           <div className="auth-heading"><span className="eyebrow">{isRegister ? "GET STARTED" : "GOOD TO SEE YOU"}</span><h2>{isRegister ? "Create account" : "Sign in"}</h2><p>{isRegister ? "Start shortening links for free." : "Enter your details to access your workspace."}</p></div>
+          {notice && <div className="auth-notice" role="status">{notice}</div>}
           <form onSubmit={submit} className="auth-form">
             {isRegister && <AuthField label="Full name" name="name" autoComplete="name" placeholder="Your name" required minLength={2} />}
             <AuthField label="Email address" name="email" type="email" autoComplete="email" placeholder="you@company.com" required />
@@ -202,8 +215,9 @@ function AuthField({ label, name, type = "text", ...props }) {
   return <label className="input-group"><span>{label}</span><input type={type} name={name} {...props} /></label>;
 }
 
-function AppShell({ user, setUser, onLogout, dark, setDark }) {
+function AppShell({ user, setUser, onLogout, clearSession, dark, setDark }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const location = useLocation();
   const currentTitle = location.pathname.includes("/links/") ? "Link details" : location.pathname.includes("links") ? "My links" : location.pathname.includes("analytics") ? "Analytics" : location.pathname.includes("settings") ? "Settings" : "Overview";
   return <div className="app-shell">
@@ -219,14 +233,14 @@ function AppShell({ user, setUser, onLogout, dark, setDark }) {
       <div className="sidebar-bottom">
         <div className="sidebar-help"><span><CircleHelp size={17} /></span><div><strong>Need a hand?</strong><small>Visit our help center</small></div><ArrowUpRight size={14} /></div>
         <SideLink to="/app/settings" icon={<Settings size={18} />} label="Settings" onClick={() => setMobileOpen(false)} />
-        <button className="side-link logout-link" onClick={onLogout}><LogOut size={18} /><span>Log out</span></button>
+        <button className="side-link logout-link" onClick={async () => { setLogoutError(""); try { await onLogout(); } catch (requestError) { setLogoutError(getErrorMessage(requestError)); } }}><LogOut size={18} /><span>Log out</span></button>
         <div className="sidebar-user"><span className="user-avatar">{(user?.name || "S").slice(0, 1).toUpperCase()}</span><div><strong>{user?.name || "SmartURL user"}</strong><small>{user?.email || "Signed in"}</small></div><MoreHorizontal size={18} /></div>
       </div>
     </aside>
     {mobileOpen && <button className="mobile-backdrop" onClick={() => setMobileOpen(false)} aria-label="Close navigation" />}
     <main className="app-main">
       <header className="app-topbar"><button className="icon-btn mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{currentTitle}</strong></div><div className="topbar-actions"><div className="topbar-status"><span className="live-dot" /> All systems operational</div><ThemeButton dark={dark} setDark={setDark} /><button className="topbar-avatar" title={user?.name}>{(user?.name || "S").slice(0, 1).toUpperCase()}</button></div></header>
-      <div className="page-content"><Routes><Route index element={<Dashboard />} /><Route path="links" element={<LinksPage />} /><Route path="links/:id" element={<LinkDetails />} /><Route path="analytics" element={<AnalyticsPage />} /><Route path="settings" element={<SettingsPage user={user} setUser={setUser} dark={dark} setDark={setDark} />} /></Routes></div>
+      <div className="page-content">{logoutError && <Notice message={logoutError} />}<Routes><Route index element={<Dashboard />} /><Route path="links" element={<LinksPage />} /><Route path="links/:id" element={<LinkDetails />} /><Route path="analytics" element={<AnalyticsPage />} /><Route path="settings" element={<SettingsPage user={user} setUser={setUser} clearSession={clearSession} dark={dark} setDark={setDark} />} /></Routes></div>
       <footer className="app-footer"><span>SmartURL <span className="footer-dot">·</span> Every link has a story.</span><span>Made for better sharing <Sparkles size={12} /></span></footer>
     </main>
   </div>;
@@ -276,19 +290,20 @@ function MetricCard({ title, value, change, icon, trend, detail, loading }) {
 }
 
 function QuickCreate({ onCreated, id }) {
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(() => sessionStorage.getItem("smarturl-pending-url") || "");
   const [alias, setAlias] = useState("");
+  const [expiresAt, setExpiresAt] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true); setError(""); setResult(null);
-    try { const { data } = await api.post("/urls", { originalUrl: url, customAlias: alias || undefined }); setResult(data); setUrl(""); setAlias(""); onCreated(); }
+    try { const { data } = await api.post("/urls", { originalUrl: url, customAlias: alias || undefined, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : undefined }); sessionStorage.removeItem("smarturl-pending-url"); setResult(data); setUrl(""); setAlias(""); setExpiresAt(""); onCreated(); }
     catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
   };
-  return <section id={id} className="panel quick-create"><div className="panel-header"><div><h2>Shorten a link</h2><p>Make it short. Make it yours.</p></div><span className="quick-create-spark"><Sparkles size={17} /></span></div><form onSubmit={submit} className="quick-form"><label className="input-group"><span>Destination URL</span><input id={id ? "links-create-url" : undefined} type="url" required placeholder="https://example.com/your-long-url" value={url} onChange={(event) => setUrl(event.target.value)} /></label><label className="input-group"><span>Custom alias <small>Optional</small></span><div className="alias-input"><span>go/</span><input value={alias} onChange={(event) => setAlias(event.target.value)} placeholder="your-alias" maxLength={40} pattern="[A-Za-z0-9_-]+" /></div></label><button className="button button-primary quick-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <><Plus size={16} /> Create short link</>}</button></form>{error && <p className="form-error">{error}</p>}{result && <div className="quick-result"><span><Check size={15} /></span><a href={result.shortUrl} target="_blank" rel="noreferrer">{result.shortUrl}</a><CopyButton text={result.shortUrl} small /></div>}</section>;
+  return <section id={id} className="panel quick-create"><div className="panel-header"><div><h2>Shorten a link</h2><p>Make it short. Make it yours.</p></div><span className="quick-create-spark"><Sparkles size={17} /></span></div><form onSubmit={submit} className="quick-form"><label className="input-group"><span>Destination URL</span><input id={id ? "links-create-url" : undefined} type="url" required placeholder="https://example.com/your-long-url" value={url} onChange={(event) => setUrl(event.target.value)} /></label><label className="input-group"><span>Custom alias <small>Optional</small></span><div className="alias-input"><span>go/</span><input value={alias} onChange={(event) => setAlias(event.target.value)} placeholder="your-alias" maxLength={40} pattern="[A-Za-z0-9_-]+" /></div></label><label className="input-group"><span>Expiration <small>Optional</small></span><input type="datetime-local" min={minimumDateTime()} value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} /></label><button className="button button-primary quick-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <><Plus size={16} /> Create short link</>}</button></form>{error && <p className="form-error">{error}</p>}{result && <div className="quick-result"><span><Check size={15} /></span><a href={result.shortUrl} target="_blank" rel="noreferrer">{result.shortUrl}</a><CopyButton text={result.shortUrl} small /></div>}</section>;
 }
 
 function LinksPage() {
@@ -301,34 +316,33 @@ function LinksPage() {
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
-    api.get("/urls", { params: { page, size: 8 } }).then(({ data }) => {
+    api.get("/urls", { params: { page, size: 8, search: query.trim() || undefined, status: filter } }).then(({ data }) => {
       if (active) { setLinks(data.content || data); setTotalPages(data.totalPages || 1); setError(""); }
     }).catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
     return () => { active = false; };
-  }, [page, refresh]);
-  const filtered = useMemo(() => links.filter((item) => {
-    const searchHit = `${item.originalUrl} ${item.shortUrl} ${item.shortCode}`.toLowerCase().includes(query.toLowerCase());
-    const filterHit = filter === "all" || (filter === "active" ? item.active && !isExpired(item.expiresAt) : filter === "expired" ? isExpired(item.expiresAt) : !item.active);
-    return searchHit && filterHit;
-  }), [links, query, filter]);
+  }, [page, query, filter, refresh]);
   const remove = async (id) => {
     if (!window.confirm("Delete this link? This action cannot be undone.")) return;
     try { await api.delete(`/urls/${id}`); setRefresh((value) => value + 1); }
     catch (requestError) { setError(getErrorMessage(requestError)); }
   };
+  const toggleActive = async (item) => {
+    try { await api.patch(`/urls/${item.id}/active`, { active: !item.active }); setRefresh((value) => value + 1); }
+    catch (requestError) { setError(getErrorMessage(requestError)); }
+  };
   return <><PageTitle title="My links" description="Manage, organize, and track all your shortened links." actions={<a href="#create-link" className="button button-primary" onClick={(event) => { event.preventDefault(); document.querySelector("#links-create-url")?.focus(); }}><Plus size={17} /> Create link</a>} />
     <QuickCreate onCreated={() => setRefresh((value) => value + 1)} compact id="create-link" />
     {error && <Notice message={error} onRetry={() => setRefresh(refresh + 1)} />}
-    <section className="panel links-panel"><div className="links-toolbar"><div className="search-box"><Search size={16} /><input placeholder="Search links..." value={query} onChange={(event) => setQuery(event.target.value)} /></div><div className="filter-tabs">{["all", "active", "expired"].map((item) => <button key={item} className={filter === item ? "selected" : ""} onClick={() => setFilter(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div></div>
-      <LinksTable links={filtered} onDelete={remove} />
-      {filtered.length === 0 && <EmptyState title={query ? "No links match your search" : "No links here yet"} text={query ? "Try another search or filter." : "Create your first short link to see it here."} />}
+    <section className="panel links-panel"><div className="links-toolbar"><div className="search-box"><Search size={16} /><input placeholder="Search links..." value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></div><div className="filter-tabs">{["all", "active", "expired", "disabled"].map((item) => <button key={item} className={filter === item ? "selected" : ""} onClick={() => { setFilter(item); setPage(0); }}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div></div>
+      <LinksTable links={links} onDelete={remove} onToggle={toggleActive} />
+      {links.length === 0 && <EmptyState title={query ? "No links match your search" : "No links here yet"} text={query ? "Try another search or filter." : "Create your first short link to see it here."} />}
       <div className="pagination"><span>Page {page + 1} of {totalPages}</span><div><button className="icon-btn" disabled={page === 0} onClick={() => setPage(Math.max(0, page - 1))} aria-label="Previous page"><ChevronLeft size={17} /></button><button className="icon-btn" disabled={page + 1 >= totalPages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={17} /></button></div></div>
     </section>
   </>;
 }
 
-function LinksTable({ links = [], compact = false, onDelete }) {
-  return <div className={`table-wrap ${compact ? "table-compact" : ""}`}><table><thead><tr><th>LINK</th><th>CLICKS</th><th>CREATED</th><th>STATUS</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{links.map((item) => <tr key={item.id}><td><div className="link-cell"><span className="link-cell-icon"><Link2 size={15} /></span><div><Link className="short-link" to={`/app/links/${item.id}`}>{item.shortUrl || `/${item.shortCode}`}</Link><span className="original-url">{truncate(item.originalUrl, 53)}</span></div></div></td><td><span className="click-count">{formatNumber(item.clickCount)}</span></td><td><span className="table-date">{formatDate(item.createdAt)}</span></td><td><StatusBadge item={item} /></td><td><div className="table-actions"><CopyButton text={item.shortUrl} small /><Link to={`/app/links/${item.id}`} className="icon-btn table-detail" title="View link details"><ArrowUpRight size={15} /></Link>{onDelete && <button className="icon-btn delete-btn" onClick={() => onDelete(item.id)} title="Delete link"><Trash2 size={15} /></button>}</div></td></tr>)}</tbody></table></div>;
+function LinksTable({ links = [], compact = false, onDelete, onToggle }) {
+  return <div className={`table-wrap ${compact ? "table-compact" : ""}`}><table><thead><tr><th>LINK</th><th>CLICKS</th><th>CREATED</th><th>EXPIRES</th><th>STATUS</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{links.map((item) => <tr key={item.id}><td><div className="link-cell"><span className="link-cell-icon"><Link2 size={15} /></span><div><Link className="short-link" to={`/app/links/${item.id}`}>{item.shortUrl || `/${item.shortCode}`}</Link><span className="original-url">{truncate(item.originalUrl, 53)}</span></div></div></td><td><span className="click-count">{formatNumber(item.clickCount)}</span></td><td><span className="table-date">{formatDate(item.createdAt)}</span></td><td><span className="table-date">{item.expiresAt ? formatDate(item.expiresAt) : "Never"}</span></td><td><StatusBadge item={item} /></td><td><div className="table-actions">{onToggle && <button className="icon-btn" onClick={() => onToggle(item)} title={item.active ? "Disable link" : "Enable link"} aria-label={item.active ? "Disable link" : "Enable link"}><Power size={15} /></button>}<CopyButton text={item.shortUrl} small /><Link to={`/app/links/${item.id}`} className="icon-btn table-detail" title="View link details"><ArrowUpRight size={15} /></Link>{onDelete && <button className="icon-btn delete-btn" onClick={() => onDelete(item.id)} title="Delete link"><Trash2 size={15} /></button>}</div></td></tr>)}</tbody></table></div>;
 }
 
 function AnalyticsPage() {
@@ -346,22 +360,74 @@ function AnalyticsPage() {
 function LinkDetails() {
   const { id } = useParams();
   const [item, setItem] = useState(null);
+  const [alias, setAlias] = useState("");
+  const [clickHistory, setClickHistory] = useState([]);
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyPages, setHistoryPages] = useState(1);
   const [error, setError] = useState("");
-  useEffect(() => { api.get(`/urls/${id}`).then(({ data }) => setItem(data)).catch((requestError) => setError(getErrorMessage(requestError))); }, [id]);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const loadLink = () => api.get(`/urls/${id}`).then(({ data }) => { setItem(data); setAlias(data.shortCode); });
+  useEffect(() => {
+    let active = true;
+    loadLink().catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
+    return () => { active = false; };
+  }, [id]);
+  useEffect(() => {
+    let active = true;
+    api.get(`/urls/${id}/clicks`, { params: { page: historyPage, size: 10 } })
+      .then(({ data }) => {
+        if (active) {
+          setClickHistory(data.content || data);
+          setHistoryPages(data.totalPages || 1);
+        }
+      })
+      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
+    return () => { active = false; };
+  }, [id, historyPage]);
+  const saveAlias = async (event) => {
+    event.preventDefault();
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const { data } = await api.put(`/urls/${id}/alias`, { customAlias: alias.trim() });
+      setItem((existing) => ({ ...existing, ...data, dailyClicks: existing.dailyClicks }));
+      setAlias(data.shortCode);
+      setMessage("Custom alias updated.");
+    } catch (requestError) { setError(getErrorMessage(requestError)); }
+    finally { setBusy(false); }
+  };
+  const toggleActive = async () => {
+    if (!item) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const { data } = await api.patch(`/urls/${id}/active`, { active: !item.active });
+      setItem((existing) => ({ ...existing, ...data, dailyClicks: existing.dailyClicks }));
+      setMessage(data.active ? "Link enabled." : "Link disabled.");
+    } catch (requestError) { setError(getErrorMessage(requestError)); }
+    finally { setBusy(false); }
+  };
   return <><PageTitle eyebrow="LINK PERFORMANCE" title="Link details" description="A closer look at this link." actions={<Link to="/app/links" className="button button-secondary"><ArrowLeft size={16} /> All links</Link>} />{error && <Notice message={error} />}
-    {item && <><section className="panel detail-hero"><span className="detail-link-icon"><Link2 size={21} /></span><div className="detail-link-content"><span className="eyebrow">SHORT LINK</span><div className="detail-short">{item.shortUrl} <CopyButton text={item.shortUrl} small /></div><a className="detail-original" href={item.originalUrl} target="_blank" rel="noreferrer">{item.originalUrl} <ExternalLink size={13} /></a></div><StatusBadge item={item} /></section>
+    {message && <div className="success-notice"><Check size={16} />{message}</div>}
+    {item && <><section className="panel detail-hero"><span className="detail-link-icon"><Link2 size={21} /></span><div className="detail-link-content"><span className="eyebrow">SHORT LINK</span><div className="detail-short">{item.shortUrl} <CopyButton text={item.shortUrl} small /></div><a className="detail-original" href={item.originalUrl} target="_blank" rel="noreferrer">{item.originalUrl} <ExternalLink size={13} /></a></div><StatusBadge item={item} /><button className="button button-secondary detail-toggle" type="button" onClick={toggleActive} disabled={busy}><Power size={14} /> {item.active ? "Disable" : "Enable"}</button></section>
       <div className="metric-grid detail-metrics"><MetricCard title="Total clicks" value={formatNumber(item.clickCount)} icon={<Activity size={17} />} detail="All-time clicks" /><MetricCard title="Created" value={formatDate(item.createdAt)} icon={<Link2 size={17} />} detail="Link creation date" /><MetricCard title="Expires" value={item.expiresAt ? formatDate(item.expiresAt) : "Never"} icon={<ShieldCheck size={17} />} detail={item.expiresAt ? "Scheduled expiry" : "No expiration set"} /></div>
-      <section className="panel analytics-panel analytics-full"><div className="panel-header"><div><h2>Clicks over time</h2><p>Daily click activity for this link</p></div></div><div className="large-chart"><TrendChart data={item.dailyClicks || []} /></div></section></>}
+      <div className="detail-grid"><section className="panel detail-edit-panel"><div className="panel-header"><div><h2>Custom alias</h2><p>Change the short part of your link.</p></div></div><form className="settings-form" onSubmit={saveAlias}><div className="alias-input detail-alias-input"><span>{item.shortUrl.slice(0, item.shortUrl.lastIndexOf("/") + 1)}</span><input value={alias} onChange={(event) => setAlias(event.target.value)} required minLength={4} maxLength={40} pattern="[A-Za-z0-9_-]+" /></div><button className="button button-primary" disabled={busy || alias.trim() === item.shortCode}>Save alias <Check size={14} /></button></form></section>
+        <section className="panel analytics-panel analytics-full detail-chart"><div className="panel-header"><div><h2>Clicks over time</h2><p>Daily click activity for this link</p></div></div><div className="large-chart"><TrendChart data={item.dailyClicks || []} /></div></section></div>
+      <ClickHistory items={clickHistory} page={historyPage} pages={historyPages} onPage={setHistoryPage} /></>}
   </>;
 }
 
-function SettingsPage({ user, setUser, dark, setDark }) {
+function ClickHistory({ items, page, pages, onPage }) {
+  return <section className="panel click-history"><div className="panel-header"><div><h2>Click history</h2><p>Recent visit timestamps only; no IP or device details are stored.</p></div></div>{items.length ? <><div className="history-list">{items.map((click, index) => <div className="history-row" key={`${click.clickedAt}-${index}`}><span className="history-dot" /><span>Link visited</span><time dateTime={click.clickedAt}>{formatDateTime(click.clickedAt)}</time></div>)}</div><div className="pagination"><span>Page {page + 1} of {pages}</span><div><button className="icon-btn" disabled={page === 0} onClick={() => onPage(Math.max(0, page - 1))} aria-label="Previous click history page"><ChevronLeft size={17} /></button><button className="icon-btn" disabled={page + 1 >= pages} onClick={() => onPage(page + 1)} aria-label="Next click history page"><ChevronRight size={17} /></button></div></div></> : <EmptyState title="No clicks yet" text="Click timestamps will appear here as people visit this link." />}</section>;
+}
+
+function SettingsPage({ user, setUser, clearSession, dark, setDark }) {
   const [name, setName] = useState(user?.name || "");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
   const saveProfile = async (event) => {
     event.preventDefault(); setBusy(true); setMessage(""); setError("");
     try { const { data } = await api.put("/users/me", { name }); setUser(data); persistUser(data); setMessage("Your profile has been updated."); }
@@ -370,7 +436,11 @@ function SettingsPage({ user, setUser, dark, setDark }) {
   };
   const changePassword = async (event) => {
     event.preventDefault(); setBusy(true); setMessage(""); setError("");
-    try { await api.put("/users/me/password", { currentPassword, newPassword }); setCurrentPassword(""); setNewPassword(""); setMessage("Your password has been changed."); }
+    try {
+      await api.put("/users/me/password", { currentPassword, newPassword });
+      clearSession();
+      navigate("/login", { replace: true, state: { notice: "Password changed. Sign in again with your new password." } });
+    }
     catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
   };
@@ -398,15 +468,22 @@ function TrendChart({ data = [] }) {
 
 function CopyButton({ text, small = false }) {
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const copy = async () => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
+      setCopyError(false);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch { setCopied(false); }
+    } catch {
+      setCopied(false);
+      setCopyError(true);
+      window.setTimeout(() => setCopyError(false), 2200);
+    }
   };
-  return <button type="button" className={`copy-button ${small ? "copy-small" : ""}`} onClick={copy} aria-label={copied ? "Copied" : "Copy link"} title={copied ? "Copied" : "Copy link"}>{copied ? <Check size={15} /> : <Copy size={15} />}{!small && <span>{copied ? "Copied" : "Copy"}</span>}</button>;
+  const label = copyError ? "Clipboard unavailable" : copied ? "Copied" : "Copy link";
+  return <button type="button" className={`copy-button ${small ? "copy-small" : ""}`} onClick={copy} aria-label={label} title={label}>{copied ? <Check size={15} /> : <Copy size={15} />}{!small && <span>{copyError ? "Unavailable" : copied ? "Copied" : "Copy"}</span>}</button>;
 }
 
 function StatusBadge({ item }) {
@@ -426,6 +503,13 @@ function formatNumber(number) {
 function formatDate(value) {
   if (!value) return "—";
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+}
+function formatDateTime(value) {
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}
+function minimumDateTime() {
+  const localMinimum = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000 + 60_000);
+  return localMinimum.toISOString().slice(0, 16);
 }
 function truncate(value = "", length = 50) {
   return value.length > length ? `${value.slice(0, length)}…` : value;
