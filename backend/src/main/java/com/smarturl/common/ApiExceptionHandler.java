@@ -46,7 +46,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(EntityNotFoundException.class)
     ResponseEntity<Map<String, String>> notFound(EntityNotFoundException exception) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", exception.getMessage()));
+        String message = exception.getMessage();
+        if (message == null || message.isBlank()) {
+            message = "Requested resource was not found.";
+        }
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", message));
     }
 
     @ExceptionHandler(ResponseStatusException.class)

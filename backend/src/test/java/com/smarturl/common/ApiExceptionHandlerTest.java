@@ -2,6 +2,7 @@ package com.smarturl.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import jakarta.persistence.EntityNotFoundException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -27,5 +28,22 @@ class ApiExceptionHandlerTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertEquals("Request body is invalid.", response.getBody().get("message"));
+    }
+
+    @Test
+    void missingResourceWithoutMessageReturnsSafeNotFoundResponse() {
+        ResponseEntity<Map<String, String>> response = handler.notFound(new EntityNotFoundException());
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertEquals("Requested resource was not found.", response.getBody().get("message"));
+    }
+
+    @Test
+    void missingResourceKeepsItsSpecificMessage() {
+        ResponseEntity<Map<String, String>> response =
+                handler.notFound(new EntityNotFoundException("Link not found."));
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertEquals("Link not found.", response.getBody().get("message"));
     }
 }
