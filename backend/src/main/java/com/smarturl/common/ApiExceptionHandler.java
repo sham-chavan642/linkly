@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -26,6 +27,11 @@ public class ApiExceptionHandler {
                 ? "Request validation failed."
                 : error.getDefaultMessage();
         return ResponseEntity.badRequest().body(Map.of("message", message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<Map<String, String>> invalidRequestBody(HttpMessageNotReadableException exception) {
+        return ResponseEntity.badRequest().body(Map.of("message", "Request body is invalid."));
     }
 
     @ExceptionHandler(ConstraintViolationException.class)

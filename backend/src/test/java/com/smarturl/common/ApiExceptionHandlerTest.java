@@ -6,6 +6,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 
 class ApiExceptionHandlerTest {
     private final ApiExceptionHandler handler = new ApiExceptionHandler();
@@ -19,4 +20,12 @@ class ApiExceptionHandlerTest {
         assertEquals("An unexpected error occurred. Please try again.", response.getBody().get("message"));
     }
 
+    @Test
+    void unreadableRequestBodiesReturnBadRequest() {
+        ResponseEntity<Map<String, String>> response =
+                handler.invalidRequestBody(new HttpMessageNotReadableException("malformed request", (Throwable) null));
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("Request body is invalid.", response.getBody().get("message"));
+    }
 }
