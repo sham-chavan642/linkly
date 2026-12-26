@@ -37,6 +37,40 @@ class SmartUrlApiIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void protectsOwnedLinksFromUnauthenticatedAndOtherUserRequests() {
+        ResponseEntity<String> anonymousResponse = restTemplate.getForEntity(url("/api/urls"), String.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, anonymousResponse.getStatusCode());
+
+        String ownerToken = registerAndGetToken("owner-" + UUID.randomUUID() + "@example.com");
+        String otherToken = registerAndGetToken("other-" + UUID.randomUUID() + "@example.com");
+        ResponseEntity<Map> createdLink = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                authenticated(ownerToken, Map.of(
+                        "originalUrl", "https://example.com/private",
+                        "customAlias", "private-link")),
+                Map.class);
+        assertEquals(HttpStatus.CREATED, createdLink.getStatusCode());
+        Number id = (Number) createdLink.getBody().get("id");
+
+        ResponseEntity<String> otherUserResponse = restTemplate.exchange(
+                url("/api/urls/" + id),
+                HttpMethod.GET,
+                authenticated(otherToken, null),
+                String.class);
+        assertEquals(HttpStatus.NOT_FOUND, otherUserResponse.getStatusCode());
+
+        ResponseEntity<Map> ownerResponse = restTemplate.exchange(
+                url("/api/urls/" + id),
+                HttpMethod.GET,
+                authenticated(ownerToken, null),
+                Map.class);
+        assertEquals(HttpStatus.OK, ownerResponse.getStatusCode());
+        assertEquals("https://example.com/private", ownerResponse.getBody().get("originalUrl"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void registersCreatesTracksSearchesDisablesAndRevokesAccess() {
         String email = "user-" + UUID.randomUUID() + "@example.com";
         ResponseEntity<Map> registration = restTemplate.postForEntity(
@@ -114,6 +148,15 @@ class SmartUrlApiIntegrationTest {
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(token);
         return new HttpEntity<>(body, headers);
+    }
+
+    private String registerAndGetToken(String email) {
+        ResponseEntity<Map> registration = restTemplate.postForEntity(
+                url("/api/auth/register"),
+                Map.of("name", "Integration User", "email", email, "password", "correct-horse-42"),
+                Map.class);
+        assertEquals(HttpStatus.CREATED, registration.getStatusCode());
+        return (String) registration.getBody().get("token");
     }
 
     private String url(String path) {
