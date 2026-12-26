@@ -1,6 +1,7 @@
 package com.smarturl.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +24,9 @@ public class JwtService {
         if (keyBytes.length < 32) {
             throw new IllegalArgumentException("JWT_SECRET must contain at least 32 UTF-8 bytes.");
         }
+        if (expirationMs <= 0) {
+            throw new IllegalArgumentException("JWT expiration must be greater than zero milliseconds.");
+        }
         this.signingKey = Keys.hmacShaKeyFor(keyBytes);
         this.expirationMs = expirationMs;
     }
@@ -43,12 +47,18 @@ public class JwtService {
     }
 
     public boolean isValid(String token, String email, int tokenVersion) {
-        Claims tokenClaims = claims(token);
-        Integer claimVersion = tokenClaims.get("ver", Integer.class);
-        return email.equals(tokenClaims.getSubject())
-                && claimVersion != null
-                && claimVersion == tokenVersion
-                && tokenClaims.getExpiration().after(new Date());
+        try {
+            Claims tokenClaims = claims(token);
+            Integer claimVersion = tokenClaims.get("ver", Integer.class);
+            Date expiration = tokenClaims.getExpiration();
+            return email.equals(tokenClaims.getSubject())
+                    && claimVersion != null
+                    && claimVersion == tokenVersion
+                    && expiration != null
+                    && expiration.after(new Date());
+        } catch (JwtException | IllegalArgumentException exception) {
+            return false;
+        }
     }
 
     private Claims claims(String token) {
