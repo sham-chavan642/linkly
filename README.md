@@ -1,6 +1,13 @@
 # SmartURL
 
-SmartURL is a full-stack URL shortener with a React/Vite dashboard and a Java 21 / Spring Boot API. The product follows the dark-purple glass visual direction of the supplied UI reference and also supports a light theme.
+SmartURL is a full-stack URL shortener with a React/Vite dashboard and a Java 21 / Spring Boot API backed by MySQL. The product follows a dark-purple glass visual direction and also supports a light theme.
+
+## Technology stack
+
+- Frontend: React 18, React Router, Vite, Axios, Recharts, and Lucide icons.
+- Backend: Java 21, Spring Boot 3, Spring Security, Spring Data JPA, and JJWT.
+- Persistence: MySQL 8 with Flyway-managed migrations; H2 is used for backend tests.
+- Deployment and checks: Docker Compose, Nginx, and GitHub Actions.
 
 ## Features
 
@@ -12,6 +19,10 @@ SmartURL is a full-stack URL shortener with a React/Vite dashboard and a Java 21
 - Dashboard, server-side link search/filter/pagination, per-link details, click history, analytics, profile/settings, and dark/light themes.
 - Docker Compose deployment, GitHub Actions CI, and a Postman collection.
 
+## Architecture
+
+The browser app sends same-origin `/api` requests to the Spring Boot API. In Docker Compose, Nginx serves the built frontend and proxies API requests and short-code redirects to the API; the API stores accounts, links, and click timestamps in MySQL. Flyway manages the schema, while Hibernate validates it at startup. Protected API requests use signed JWTs, and token-version changes revoke existing sessions. Click analytics store timestamps and aggregate counts only, not visitor identifiers.
+
 ## Run with Docker Compose
 
 Requirements: Docker Desktop with Docker Compose.
@@ -22,6 +33,26 @@ Requirements: Docker Desktop with Docker Compose.
 4. Open [http://localhost](http://localhost). The API is available through the same origin at `/api`.
 
 The Compose setup is intended for local development. Before public deployment, configure HTTPS, production secrets and database backups, and use managed production database procedures.
+
+### Environment variables
+
+Docker Compose reads its values from the root `.env` file. For a local API run (`mvn spring-boot:run`), configure the backend variables in your shell or IDE run configuration.
+
+| Variable | Used by | Default / requirement |
+| --- | --- | --- |
+| `MYSQL_DATABASE` | Docker Compose | `smarturl` |
+| `MYSQL_USER` | Docker Compose | `smarturl` |
+| `MYSQL_PASSWORD` | Docker Compose | Required; choose a private value |
+| `MYSQL_ROOT_PASSWORD` | Docker Compose | Required; choose a private value |
+| `DB_URL` | Backend | `jdbc:mysql://localhost:3306/smarturl?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` |
+| `DB_USERNAME` / `DB_PASSWORD` | Backend | `smarturl` / `smarturl-local` when running locally; set them to match your database |
+| `JWT_SECRET` | Backend | Required; at least 32 UTF-8 bytes |
+| `JWT_EXPIRATION_MS` | Backend | `86400000` (24 hours) |
+| `PUBLIC_BASE_URL` | Backend | `http://localhost:8080` locally; Compose defaults to `http://localhost` |
+| `FRONTEND_ORIGIN` | Backend | `http://localhost:5173` locally; Compose sets it to `PUBLIC_BASE_URL` |
+| `SERVER_PORT` | Backend | `8080` |
+
+Never commit `.env` or use the documented local-development database defaults in a public deployment.
 
 ## Run locally
 
