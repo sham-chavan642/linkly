@@ -1,6 +1,7 @@
 package com.smarturl.url;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
@@ -19,7 +20,7 @@ public final class UrlDtos {
             @NotBlank @Pattern(regexp = "^[A-Za-z0-9_-]{4,40}$", message = "Alias must be 4-40 letters, numbers, underscores, or hyphens.")
                     String customAlias) {}
 
-    public record ActiveUpdateRequest(boolean active) {}
+    public record ActiveUpdateRequest(@NotNull Boolean active) {}
 
     public record DailyClick(String day, long clicks) {}
 

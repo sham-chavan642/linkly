@@ -71,6 +71,36 @@ class SmartUrlApiIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void rejectsMissingRequiredFieldsAndUnsupportedUrlSchemes() {
+        String token = registerAndGetToken("validation-" + UUID.randomUUID() + "@example.com");
+
+        ResponseEntity<Map> invalidUrl = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                authenticated(token, Map.of("originalUrl", "ftp://example.com/file")),
+                Map.class);
+        assertEquals(HttpStatus.BAD_REQUEST, invalidUrl.getStatusCode());
+        assertTrue(invalidUrl.getBody().containsKey("message"));
+
+        ResponseEntity<Map> createdLink = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                authenticated(token, Map.of("originalUrl", "https://example.com/file")),
+                Map.class);
+        assertEquals(HttpStatus.CREATED, createdLink.getStatusCode());
+        Number id = (Number) createdLink.getBody().get("id");
+
+        ResponseEntity<Map> missingActive = restTemplate.exchange(
+                url("/api/urls/" + id + "/active"),
+                HttpMethod.PATCH,
+                authenticated(token, Map.of()),
+                Map.class);
+        assertEquals(HttpStatus.BAD_REQUEST, missingActive.getStatusCode());
+        assertTrue(missingActive.getBody().containsKey("message"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void registersCreatesTracksSearchesDisablesAndRevokesAccess() {
         String email = "user-" + UUID.randomUUID() + "@example.com";
         ResponseEntity<Map> registration = restTemplate.postForEntity(
