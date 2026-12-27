@@ -52,7 +52,8 @@ Docker Compose reads its values from the root `.env` file. For a local API run (
 | `FRONTEND_ORIGIN` | Backend | `http://localhost:5173` locally; Compose sets it to `PUBLIC_BASE_URL` |
 | `SERVER_PORT` | Backend | `8080` |
 
-Never commit `.env` or use the documented local-development database defaults in a public deployment.
+Never commit `.env` or `.env.*` files other than `.env.example`, or use the documented local-development database defaults in a public deployment.
+The Compose Nginx proxy limits `/api/auth/login` and `/api/auth/register` to 10 requests per minute per client IP, with a burst of 5; excess requests receive HTTP 429. Deployments that bypass this proxy must configure equivalent authentication rate limiting at their edge. Configure HTTPS before exposing the application publicly.
 
 ## Run locally
 
