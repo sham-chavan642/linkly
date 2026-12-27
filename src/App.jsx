@@ -82,6 +82,7 @@ function Landing({ user, dark, setDark }) {
   const navigate = useNavigate();
   const shorten = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setError("");
     setResult(null);
     if (!user) {
@@ -92,6 +93,10 @@ function Landing({ user, dark, setDark }) {
     setBusy(true);
     try {
       const { data } = await api.post("/urls", { originalUrl: longUrl });
+      if (!data?.shortUrl) {
+        setError("The server returned an incomplete short-link response.");
+        return;
+      }
       setResult(data);
     } catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
@@ -160,6 +165,7 @@ function AuthPage({ mode, onLogin }) {
   const [notice] = useState(location.state?.notice || "");
   const submit = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setError("");
     const form = new FormData(event.currentTarget);
     const name = form.get("name")?.trim();
@@ -170,6 +176,10 @@ function AuthPage({ mode, onLogin }) {
     setBusy(true);
     try {
       const { data } = await api.post(`/auth/${isRegister ? "register" : "login"}`, isRegister ? { name, email, password } : { email, password });
+      if (!data?.token || !data?.user) {
+        setError("The server returned an incomplete sign-in response.");
+        return;
+      }
       onLogin(data, remember);
       const hasPendingUrl = Boolean(sessionStorage.getItem("smarturl-pending-url"));
       navigate(hasPendingUrl ? "/app/links" : location.state?.from?.pathname || "/app", { replace: true });
@@ -257,22 +267,26 @@ function PageTitle({ eyebrow = "YOUR WORKSPACE", title, description, actions }) 
 function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [links, setLinks] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError("");
     Promise.all([api.get("/analytics/summary"), api.get("/urls", { params: { page: 0, size: 5 } })])
-      .then(([stats, urls]) => { if (active) { setSummary(stats.data); setLinks(urls.data.content || urls.data); setError(""); } })
-      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
+      .then(([stats, urls]) => { if (active) { setSummary(stats.data || null); setLinks(getPageContent(urls.data)); } })
+      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [reload]);
   return <><PageTitle eyebrow="MONDAY, LET'S MAKE IT COUNT" title="Your overview" description="Here’s how your links are doing." actions={<Link to="/app/links" className="button button-primary"><Plus size={17} /> Create a link</Link>} />
     {error && <Notice message={error} onRetry={() => setReload(reload + 1)} />}
     <div className="metric-grid">
-      <MetricCard title="Total clicks" value={formatNumber(summary?.totalClicks)} change="+12.8%" icon={<Activity size={17} />} trend="up" loading={!summary} />
-      <MetricCard title="Links created" value={formatNumber(summary?.totalUrls)} icon={<Link2 size={17} />} detail="Across your workspace" loading={!summary} />
-      <MetricCard title="Active links" value={formatNumber(summary?.activeUrls)} icon={<Zap size={17} />} detail="Ready to share" loading={!summary} />
-      <MetricCard title="Clicks this month" value={formatNumber(summary?.monthClicks)} change="+8.2%" icon={<TrendingUp size={17} />} trend="up" loading={!summary} />
+      <MetricCard title="Total clicks" value={formatNumber(summary?.totalClicks)} change="+12.8%" icon={<Activity size={17} />} trend="up" loading={loading} />
+      <MetricCard title="Links created" value={formatNumber(summary?.totalUrls)} icon={<Link2 size={17} />} detail="Across your workspace" loading={loading} />
+      <MetricCard title="Active links" value={formatNumber(summary?.activeUrls)} icon={<Zap size={17} />} detail="Ready to share" loading={loading} />
+      <MetricCard title="Clicks this month" value={formatNumber(summary?.monthClicks)} change="+8.2%" icon={<TrendingUp size={17} />} trend="up" loading={loading} />
     </div>
     <div className="dashboard-grid">
       <section className="panel analytics-panel"><div className="panel-header"><div><h2>Click activity</h2><p>A look at your link performance</p></div><span className="period-chip"><span className="live-dot" /> Last 7 days <ChevronDown size={14} /></span></div>
@@ -281,7 +295,7 @@ function Dashboard() {
       </section>
       <QuickCreate onCreated={() => setReload(reload + 1)} />
     </div>
-    <section className="panel recent-panel"><div className="panel-header"><div><h2>Recent links</h2><p>Your latest link activity</p></div><Link to="/app/links" className="text-link">View all links <ArrowRight size={14} /></Link></div><LinksTable links={links} compact /></section>
+    <section className="panel recent-panel"><div className="panel-header"><div><h2>Recent links</h2><p>Your latest link activity</p></div><Link to="/app/links" className="text-link">View all links <ArrowRight size={14} /></Link></div><LinksTable links={links} compact />{!loading && !error && links.length === 0 && <EmptyState title="No links yet" text="Create your first short link to see it here." />}</section>
   </>;
 }
 
@@ -298,8 +312,16 @@ function QuickCreate({ onCreated, id }) {
   const [busy, setBusy] = useState(false);
   const submit = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true); setError(""); setResult(null);
-    try { const { data } = await api.post("/urls", { originalUrl: url, customAlias: alias || undefined, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : undefined }); sessionStorage.removeItem("smarturl-pending-url"); setResult(data); setUrl(""); setAlias(""); setExpiresAt(""); onCreated(); }
+    try {
+      const { data } = await api.post("/urls", { originalUrl: url, customAlias: alias || undefined, expiresAt: expiresAt ? new Date(expiresAt).toISOString() : undefined });
+      if (!data?.shortUrl) {
+        setError("The server returned an incomplete short-link response.");
+        return;
+      }
+      sessionStorage.removeItem("smarturl-pending-url"); setResult(data); setUrl(""); setAlias(""); setExpiresAt(""); onCreated();
+    }
     catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
   };
@@ -312,47 +334,69 @@ function LinksPage() {
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError("");
     api.get("/urls", { params: { page, size: 8, search: query.trim() || undefined, status: filter } }).then(({ data }) => {
-      if (active) { setLinks(data.content || data); setTotalPages(data.totalPages || 1); setError(""); }
-    }).catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
+      if (active) { setLinks(getPageContent(data)); setTotalPages(getTotalPages(data)); }
+    }).catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [page, query, filter, refresh]);
   const remove = async (id) => {
-    if (!window.confirm("Delete this link? This action cannot be undone.")) return;
+    if (actionBusy || !window.confirm("Delete this link? This action cannot be undone.")) return;
+    setActionBusy(true); setError("");
     try { await api.delete(`/urls/${id}`); setRefresh((value) => value + 1); }
     catch (requestError) { setError(getErrorMessage(requestError)); }
+    finally { setActionBusy(false); }
   };
   const toggleActive = async (item) => {
+    if (actionBusy) return;
+    setActionBusy(true); setError("");
     try { await api.patch(`/urls/${item.id}/active`, { active: !item.active }); setRefresh((value) => value + 1); }
     catch (requestError) { setError(getErrorMessage(requestError)); }
+    finally { setActionBusy(false); }
   };
   return <><PageTitle title="My links" description="Manage, organize, and track all your shortened links." actions={<a href="#create-link" className="button button-primary" onClick={(event) => { event.preventDefault(); document.querySelector("#links-create-url")?.focus(); }}><Plus size={17} /> Create link</a>} />
     <QuickCreate onCreated={() => setRefresh((value) => value + 1)} compact id="create-link" />
     {error && <Notice message={error} onRetry={() => setRefresh(refresh + 1)} />}
-    <section className="panel links-panel"><div className="links-toolbar"><div className="search-box"><Search size={16} /><input placeholder="Search links..." value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></div><div className="filter-tabs">{["all", "active", "expired", "disabled"].map((item) => <button key={item} className={filter === item ? "selected" : ""} onClick={() => { setFilter(item); setPage(0); }}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div></div>
-      <LinksTable links={links} onDelete={remove} onToggle={toggleActive} />
-      {links.length === 0 && <EmptyState title={query ? "No links match your search" : "No links here yet"} text={query ? "Try another search or filter." : "Create your first short link to see it here."} />}
+    <section className="panel links-panel" aria-busy={loading}><div className="links-toolbar"><div className="search-box"><Search size={16} /><input placeholder="Search links..." value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} /></div><div className="filter-tabs">{["all", "active", "expired", "disabled"].map((item) => <button key={item} className={filter === item ? "selected" : ""} onClick={() => { setFilter(item); setPage(0); }}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div></div>
+      {loading && <p className="loading-message" role="status">Loading links…</p>}
+      <LinksTable links={links} onDelete={remove} onToggle={toggleActive} actionsDisabled={actionBusy} />
+      {!loading && !error && links.length === 0 && <EmptyState title={query ? "No links match your search" : "No links here yet"} text={query ? "Try another search or filter." : "Create your first short link to see it here."} />}
       <div className="pagination"><span>Page {page + 1} of {totalPages}</span><div><button className="icon-btn" disabled={page === 0} onClick={() => setPage(Math.max(0, page - 1))} aria-label="Previous page"><ChevronLeft size={17} /></button><button className="icon-btn" disabled={page + 1 >= totalPages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={17} /></button></div></div>
     </section>
   </>;
 }
 
-function LinksTable({ links = [], compact = false, onDelete, onToggle }) {
-  return <div className={`table-wrap ${compact ? "table-compact" : ""}`}><table><thead><tr><th>LINK</th><th>CLICKS</th><th>CREATED</th><th>EXPIRES</th><th>STATUS</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{links.map((item) => <tr key={item.id}><td><div className="link-cell"><span className="link-cell-icon"><Link2 size={15} /></span><div><Link className="short-link" to={`/app/links/${item.id}`}>{item.shortUrl || `/${item.shortCode}`}</Link><span className="original-url">{truncate(item.originalUrl, 53)}</span></div></div></td><td><span className="click-count">{formatNumber(item.clickCount)}</span></td><td><span className="table-date">{formatDate(item.createdAt)}</span></td><td><span className="table-date">{item.expiresAt ? formatDate(item.expiresAt) : "Never"}</span></td><td><StatusBadge item={item} /></td><td><div className="table-actions">{onToggle && <button className="icon-btn" onClick={() => onToggle(item)} title={item.active ? "Disable link" : "Enable link"} aria-label={item.active ? "Disable link" : "Enable link"}><Power size={15} /></button>}<CopyButton text={item.shortUrl} small /><Link to={`/app/links/${item.id}`} className="icon-btn table-detail" title="View link details"><ArrowUpRight size={15} /></Link>{onDelete && <button className="icon-btn delete-btn" onClick={() => onDelete(item.id)} title="Delete link"><Trash2 size={15} /></button>}</div></td></tr>)}</tbody></table></div>;
+function LinksTable({ links = [], compact = false, onDelete, onToggle, actionsDisabled = false }) {
+  return <div className={`table-wrap ${compact ? "table-compact" : ""}`}><table><thead><tr><th>LINK</th><th>CLICKS</th><th>CREATED</th><th>EXPIRES</th><th>STATUS</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{links.map((item) => <tr key={item.id}><td><div className="link-cell"><span className="link-cell-icon"><Link2 size={15} /></span><div><Link className="short-link" to={`/app/links/${item.id}`}>{item.shortUrl || `/${item.shortCode}`}</Link><span className="original-url">{truncate(item.originalUrl, 53)}</span></div></div></td><td><span className="click-count">{formatNumber(item.clickCount)}</span></td><td><span className="table-date">{formatDate(item.createdAt)}</span></td><td><span className="table-date">{item.expiresAt ? formatDate(item.expiresAt) : "Never"}</span></td><td><StatusBadge item={item} /></td><td><div className="table-actions">{onToggle && <button className="icon-btn" onClick={() => onToggle(item)} disabled={actionsDisabled} title={item.active ? "Disable link" : "Enable link"} aria-label={item.active ? "Disable link" : "Enable link"}><Power size={15} /></button>}<CopyButton text={item.shortUrl} small /><Link to={`/app/links/${item.id}`} className="icon-btn table-detail" title="View link details"><ArrowUpRight size={15} /></Link>{onDelete && <button className="icon-btn delete-btn" onClick={() => onDelete(item.id)} disabled={actionsDisabled} title="Delete link" aria-label="Delete link"><Trash2 size={15} /></button>}</div></td></tr>)}</tbody></table></div>;
 }
 
 function AnalyticsPage() {
   const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  useEffect(() => { api.get("/analytics/summary").then(({ data: value }) => setData(value)).catch((requestError) => setError(getErrorMessage(requestError))); }, []);
-  return <><PageTitle eyebrow="PERFORMANCE, AT A GLANCE" title="Analytics" description="Understand how your audience engages with your links." actions={<span className="period-chip"><span className="live-dot" /> Last 30 days <ChevronDown size={14} /></span>} />{error && <Notice message={error} />}
-    <div className="metric-grid analytics-metrics"><MetricCard title="Total clicks" value={formatNumber(data?.totalClicks)} change="+12.8%" trend="up" icon={<Activity size={17} />} loading={!data} /><MetricCard title="This week" value={formatNumber(data?.weekClicks)} icon={<BarChart3 size={17} />} detail="Clicks in the last 7 days" loading={!data} /><MetricCard title="This month" value={formatNumber(data?.monthClicks)} change="+8.2%" trend="up" icon={<TrendingUp size={17} />} loading={!data} /><MetricCard title="Top link clicks" value={formatNumber(data?.topLinkClicks)} icon={<Link2 size={17} />} detail="Most-clicked link" loading={!data} /></div>
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    api.get("/analytics/summary")
+      .then(({ data: value }) => { if (active) setData(value || null); })
+      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [reload]);
+  return <><PageTitle eyebrow="PERFORMANCE, AT A GLANCE" title="Analytics" description="Understand how your audience engages with your links." actions={<span className="period-chip"><span className="live-dot" /> Last 30 days <ChevronDown size={14} /></span>} />{error && <Notice message={error} onRetry={() => setReload((value) => value + 1)} />}
+    <div className="metric-grid analytics-metrics"><MetricCard title="Total clicks" value={formatNumber(data?.totalClicks)} change="+12.8%" trend="up" icon={<Activity size={17} />} loading={loading && !data} /><MetricCard title="This week" value={formatNumber(data?.weekClicks)} icon={<BarChart3 size={17} />} detail="Clicks in the last 7 days" loading={loading && !data} /><MetricCard title="This month" value={formatNumber(data?.monthClicks)} change="+8.2%" trend="up" icon={<TrendingUp size={17} />} loading={loading && !data} /><MetricCard title="Top link clicks" value={formatNumber(data?.topLinkClicks)} icon={<Link2 size={17} />} detail="Most-clicked link" loading={loading && !data} /></div>
     <section className="panel analytics-panel analytics-full"><div className="panel-header"><div><h2>Click trends</h2><p>Daily clicks across all of your links</p></div><span className="chart-legend"><i /> Clicks</span></div><div className="large-chart"><TrendChart data={data?.dailyClicks || []} /></div></section>
-    <section className="panel top-links-panel"><div className="panel-header"><div><h2>Top performing links</h2><p>Your most clicked links</p></div><Link to="/app/links" className="text-link">All links <ArrowRight size={14} /></Link></div><LinksTable links={data?.topLinks || []} compact /></section>
+    <section className="panel top-links-panel" aria-busy={loading}><div className="panel-header"><div><h2>Top performing links</h2><p>Your most clicked links</p></div><Link to="/app/links" className="text-link">All links <ArrowRight size={14} /></Link></div>{loading && <p className="loading-message" role="status">Loading top links…</p>}<LinksTable links={getPageContent(data?.topLinks)} compact />{!loading && !error && getPageContent(data?.topLinks).length === 0 && <EmptyState title="No top links yet" text="Create a link to start tracking its performance." />}</section>
     <p className="privacy-note"><ShieldCheck size={15} /> SmartURL only displays aggregate click totals. We do not collect raw IP addresses, device fingerprints, or geographic data.</p>
   </>;
 }
@@ -362,34 +406,66 @@ function LinkDetails() {
   const [item, setItem] = useState(null);
   const [alias, setAlias] = useState("");
   const [clickHistory, setClickHistory] = useState([]);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [historyPage, setHistoryPage] = useState(0);
   const [historyPages, setHistoryPages] = useState(1);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [reload, setReload] = useState(0);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const loadLink = () => api.get(`/urls/${id}`).then(({ data }) => { setItem(data); setAlias(data.shortCode); });
   useEffect(() => {
     let active = true;
-    loadLink().catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
+    setDetailLoading(true);
+    setError("");
+    api.get(`/urls/${id}`)
+      .then(({ data }) => {
+        if (active) {
+          if (!data?.shortCode || !data?.shortUrl) {
+            setItem(null);
+            setError("The server returned an incomplete link response.");
+            return;
+          }
+          setItem(data);
+          setAlias(data.shortCode || "");
+        }
+      })
+      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+      .finally(() => { if (active) setDetailLoading(false); });
     return () => { active = false; };
-  }, [id]);
+  }, [id, reload]);
   useEffect(() => {
     let active = true;
+    setHistoryLoading(true);
+    setHistoryFailed(false);
     api.get(`/urls/${id}/clicks`, { params: { page: historyPage, size: 10 } })
       .then(({ data }) => {
         if (active) {
-          setClickHistory(data.content || data);
-          setHistoryPages(data.totalPages || 1);
+          setClickHistory(getPageContent(data));
+          setHistoryPages(getTotalPages(data));
         }
       })
-      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); });
+      .catch((requestError) => {
+        if (active) {
+          setClickHistory([]);
+          setHistoryFailed(true);
+          setError(getErrorMessage(requestError));
+        }
+      })
+      .finally(() => { if (active) setHistoryLoading(false); });
     return () => { active = false; };
-  }, [id, historyPage]);
+  }, [id, historyPage, reload]);
   const saveAlias = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setBusy(true); setError(""); setMessage("");
     try {
       const { data } = await api.put(`/urls/${id}/alias`, { customAlias: alias.trim() });
+      if (!data?.shortCode || !data?.shortUrl) {
+        setError("The server returned an incomplete link response.");
+        return;
+      }
       setItem((existing) => ({ ...existing, ...data, dailyClicks: existing.dailyClicks }));
       setAlias(data.shortCode);
       setMessage("Custom alias updated.");
@@ -397,27 +473,32 @@ function LinkDetails() {
     finally { setBusy(false); }
   };
   const toggleActive = async () => {
-    if (!item) return;
+    if (!item || busy) return;
     setBusy(true); setError(""); setMessage("");
     try {
       const { data } = await api.patch(`/urls/${id}/active`, { active: !item.active });
+      if (!data?.shortCode) {
+        setError("The server returned an incomplete link response.");
+        return;
+      }
       setItem((existing) => ({ ...existing, ...data, dailyClicks: existing.dailyClicks }));
       setMessage(data.active ? "Link enabled." : "Link disabled.");
     } catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
   };
-  return <><PageTitle eyebrow="LINK PERFORMANCE" title="Link details" description="A closer look at this link." actions={<Link to="/app/links" className="button button-secondary"><ArrowLeft size={16} /> All links</Link>} />{error && <Notice message={error} />}
+  return <><PageTitle eyebrow="LINK PERFORMANCE" title="Link details" description="A closer look at this link." actions={<Link to="/app/links" className="button button-secondary"><ArrowLeft size={16} /> All links</Link>} />{error && <Notice message={error} onRetry={() => setReload((value) => value + 1)} />}
+    {detailLoading && !item && <p className="loading-message" role="status">Loading link details…</p>}
     {message && <div className="success-notice"><Check size={16} />{message}</div>}
     {item && <><section className="panel detail-hero"><span className="detail-link-icon"><Link2 size={21} /></span><div className="detail-link-content"><span className="eyebrow">SHORT LINK</span><div className="detail-short">{item.shortUrl} <CopyButton text={item.shortUrl} small /></div><a className="detail-original" href={item.originalUrl} target="_blank" rel="noreferrer">{item.originalUrl} <ExternalLink size={13} /></a></div><StatusBadge item={item} /><button className="button button-secondary detail-toggle" type="button" onClick={toggleActive} disabled={busy}><Power size={14} /> {item.active ? "Disable" : "Enable"}</button></section>
       <div className="metric-grid detail-metrics"><MetricCard title="Total clicks" value={formatNumber(item.clickCount)} icon={<Activity size={17} />} detail="All-time clicks" /><MetricCard title="Created" value={formatDate(item.createdAt)} icon={<Link2 size={17} />} detail="Link creation date" /><MetricCard title="Expires" value={item.expiresAt ? formatDate(item.expiresAt) : "Never"} icon={<ShieldCheck size={17} />} detail={item.expiresAt ? "Scheduled expiry" : "No expiration set"} /></div>
       <div className="detail-grid"><section className="panel detail-edit-panel"><div className="panel-header"><div><h2>Custom alias</h2><p>Change the short part of your link.</p></div></div><form className="settings-form" onSubmit={saveAlias}><div className="alias-input detail-alias-input"><span>{item.shortUrl.slice(0, item.shortUrl.lastIndexOf("/") + 1)}</span><input value={alias} onChange={(event) => setAlias(event.target.value)} required minLength={4} maxLength={40} pattern="[A-Za-z0-9_-]+" /></div><button className="button button-primary" disabled={busy || alias.trim() === item.shortCode}>Save alias <Check size={14} /></button></form></section>
         <section className="panel analytics-panel analytics-full detail-chart"><div className="panel-header"><div><h2>Clicks over time</h2><p>Daily click activity for this link</p></div></div><div className="large-chart"><TrendChart data={item.dailyClicks || []} /></div></section></div>
-      <ClickHistory items={clickHistory} page={historyPage} pages={historyPages} onPage={setHistoryPage} /></>}
+      <ClickHistory items={clickHistory} page={historyPage} pages={historyPages} onPage={setHistoryPage} loading={historyLoading} failed={historyFailed} /></>}
   </>;
 }
 
-function ClickHistory({ items, page, pages, onPage }) {
-  return <section className="panel click-history"><div className="panel-header"><div><h2>Click history</h2><p>Recent visit timestamps only; no IP or device details are stored.</p></div></div>{items.length ? <><div className="history-list">{items.map((click, index) => <div className="history-row" key={`${click.clickedAt}-${index}`}><span className="history-dot" /><span>Link visited</span><time dateTime={click.clickedAt}>{formatDateTime(click.clickedAt)}</time></div>)}</div><div className="pagination"><span>Page {page + 1} of {pages}</span><div><button className="icon-btn" disabled={page === 0} onClick={() => onPage(Math.max(0, page - 1))} aria-label="Previous click history page"><ChevronLeft size={17} /></button><button className="icon-btn" disabled={page + 1 >= pages} onClick={() => onPage(page + 1)} aria-label="Next click history page"><ChevronRight size={17} /></button></div></div></> : <EmptyState title="No clicks yet" text="Click timestamps will appear here as people visit this link." />}</section>;
+function ClickHistory({ items, page, pages, onPage, loading, failed }) {
+  return <section className="panel click-history" aria-busy={loading}><div className="panel-header"><div><h2>Click history</h2><p>Recent visit timestamps only; no IP or device details are stored.</p></div></div>{loading ? <p className="loading-message" role="status">Loading click history…</p> : failed ? <p className="loading-message" role="alert">Click history could not be loaded.</p> : items.length ? <><div className="history-list">{items.map((click, index) => <div className="history-row" key={`${click.clickedAt}-${index}`}><span className="history-dot" /><span>Link visited</span><time dateTime={click.clickedAt}>{formatDateTime(click.clickedAt)}</time></div>)}</div><div className="pagination"><span>Page {page + 1} of {pages}</span><div><button className="icon-btn" disabled={page === 0} onClick={() => onPage(Math.max(0, page - 1))} aria-label="Previous click history page"><ChevronLeft size={17} /></button><button className="icon-btn" disabled={page + 1 >= pages} onClick={() => onPage(page + 1)} aria-label="Next click history page"><ChevronRight size={17} /></button></div></div></> : <EmptyState title="No clicks yet" text="Click timestamps will appear here as people visit this link." />}</section>;
 }
 
 function SettingsPage({ user, setUser, clearSession, dark, setDark }) {
@@ -429,13 +510,20 @@ function SettingsPage({ user, setUser, clearSession, dark, setDark }) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const saveProfile = async (event) => {
-    event.preventDefault(); setBusy(true); setMessage(""); setError("");
-    try { const { data } = await api.put("/users/me", { name }); setUser(data); persistUser(data); setMessage("Your profile has been updated."); }
+    event.preventDefault(); if (busy) return; setBusy(true); setMessage(""); setError("");
+    try {
+      const { data } = await api.put("/users/me", { name });
+      if (!data?.id || !data?.name || !data?.email) {
+        setError("The server returned an incomplete profile response.");
+        return;
+      }
+      setUser(data); persistUser(data); setMessage("Your profile has been updated.");
+    }
     catch (requestError) { setError(getErrorMessage(requestError)); }
     finally { setBusy(false); }
   };
   const changePassword = async (event) => {
-    event.preventDefault(); setBusy(true); setMessage(""); setError("");
+    event.preventDefault(); if (busy) return; setBusy(true); setMessage(""); setError("");
     try {
       await api.put("/users/me/password", { currentPassword, newPassword });
       clearSession();
@@ -495,6 +583,14 @@ function Notice({ message, onRetry }) {
 }
 function EmptyState({ title, text }) {
   return <div className="empty-state"><span><Link2 size={20} /></span><strong>{title}</strong><p>{text}</p></div>;
+}
+
+function getPageContent(response) {
+  if (Array.isArray(response)) return response;
+  return Array.isArray(response?.content) ? response.content : [];
+}
+function getTotalPages(response) {
+  return Number.isInteger(response?.totalPages) && response.totalPages > 0 ? response.totalPages : 1;
 }
 
 function formatNumber(number) {

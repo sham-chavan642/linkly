@@ -21,7 +21,12 @@ api.interceptors.response.use(
 );
 
 export function getErrorMessage(error) {
-  return error.response?.data?.message || error.response?.data?.error || "Something went wrong. Please try again.";
+  const data = error?.response?.data;
+  if (typeof data === "string" && data.trim()) return data;
+  const message = data?.message || data?.error;
+  if (typeof message === "string" && message.trim()) return message;
+  if (error?.request && !error.response) return "Unable to reach the server. Check your connection and try again.";
+  return "Something went wrong. Please try again.";
 }
 
 export default api;
