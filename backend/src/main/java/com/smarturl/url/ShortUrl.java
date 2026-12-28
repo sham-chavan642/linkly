@@ -25,7 +25,7 @@ import java.util.List;
         uniqueConstraints = @UniqueConstraint(name = "uk_short_urls_code", columnNames = "short_code"),
         indexes = {
                 @Index(name = "idx_short_urls_owner_created", columnList = "owner_id,created_at"),
-                @Index(name = "idx_short_urls_expiration", columnList = "expires_at")
+                @Index(name = "idx_short_urls_owner_active_expiration", columnList = "owner_id,active,expires_at")
         })
 public class ShortUrl {
     @Id
