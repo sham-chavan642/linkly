@@ -160,9 +160,16 @@ function AuthPage({ mode, onLogin }) {
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [passwordMismatch, setPasswordMismatch] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const [notice] = useState(location.state?.notice || "");
+  const checkPasswordMatch = (event) => {
+    const form = new FormData(event.currentTarget);
+    const password = form.get("password");
+    const confirmation = form.get("confirmPassword");
+    setPasswordMismatch(Boolean(confirmation && password !== confirmation));
+  };
   const submit = async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -203,11 +210,11 @@ function AuthPage({ mode, onLogin }) {
         <section className="auth-form-panel"><div className="auth-form-wrap">
           <div className="auth-heading"><span className="eyebrow">{isRegister ? "GET STARTED" : "GOOD TO SEE YOU"}</span><h2>{isRegister ? "Create account" : "Sign in"}</h2><p>{isRegister ? "Start shortening links for free." : "Enter your details to access your workspace."}</p></div>
           {notice && <div className="auth-notice" role="status">{notice}</div>}
-          <form onSubmit={submit} className="auth-form">
+          <form onSubmit={submit} onChange={isRegister ? checkPasswordMatch : undefined} className="auth-form">
             {isRegister && <AuthField label="Full name" name="name" autoComplete="name" placeholder="Your name" required minLength={2} />}
             <AuthField label="Email address" name="email" type="email" autoComplete="email" placeholder="you@company.com" required />
             <label className="input-group"><span>Password</span><div className="password-wrap"><input name="password" type={showPassword ? "text" : "password"} autoComplete={isRegister ? "new-password" : "current-password"} placeholder="••••••••" minLength={isRegister ? 8 : 1} required /><button type="button" className="password-toggle" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>{isRegister && <small className="field-hint">At least 8 characters</small>}</label>
-            {isRegister && <AuthField label="Confirm password" name="confirmPassword" type={showPassword ? "text" : "password"} autoComplete="new-password" placeholder="Enter password again" required minLength={8} />}
+            {isRegister && <label className="input-group"><span>Confirm password</span><input name="confirmPassword" type={showPassword ? "text" : "password"} autoComplete="new-password" placeholder="Enter password again" required minLength={8} aria-invalid={passwordMismatch} aria-describedby={passwordMismatch ? "confirm-password-error" : undefined} />{passwordMismatch && <small className="field-error" id="confirm-password-error" role="status">Passwords do not match.</small>}</label>}
             {!isRegister && <label className="remember-row"><span><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} /> Keep me signed in</span><span className="session-note">Secure session</span></label>}
             {error && <div className="auth-error" role="alert">{error}</div>}
             <button type="submit" className="button button-primary auth-submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18} /> : isRegister ? "Create account" : "Sign in"} {!busy && <ArrowRight size={17} />}</button>
@@ -533,8 +540,8 @@ function SettingsPage({ user, setUser, clearSession, dark, setDark }) {
     finally { setBusy(false); }
   };
   return <><PageTitle eyebrow="MAKE IT YOURS" title="Settings" description="Manage your profile and account security." />{message && <div className="success-notice"><Check size={16} />{message}</div>}{error && <Notice message={error} />}
-    <div className="settings-grid"><section className="panel settings-panel"><div className="panel-header"><div><h2>Profile information</h2><p>Update your account name.</p></div><span className="metric-icon"><Users size={17} /></span></div><form className="settings-form" onSubmit={saveProfile}><label className="input-group"><span>Full name</span><input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={80} /></label><label className="input-group"><span>Email address</span><input value={user?.email || ""} disabled /></label><button className="button button-primary" disabled={busy}>Save changes <ArrowRight size={15} /></button></form></section>
-      <section className="panel settings-panel"><div className="panel-header"><div><h2>Change password</h2><p>Use a unique password with 8+ characters.</p></div><span className="metric-icon"><ShieldCheck size={17} /></span></div><form className="settings-form" onSubmit={changePassword}><label className="input-group"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required autoComplete="current-password" /></label><label className="input-group"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required minLength={8} autoComplete="new-password" /></label><button className="button button-primary" disabled={busy}>Update password <ArrowRight size={15} /></button></form></section>
+    <div className="settings-grid"><section className="panel settings-panel"><div className="panel-header"><div><h2>Profile information</h2><p>Update your account name.</p></div><span className="metric-icon"><Users size={17} /></span></div><form className="settings-form" onSubmit={saveProfile} aria-busy={busy}><label className="input-group"><span>Full name</span><input value={name} onChange={(event) => setName(event.target.value)} required minLength={2} maxLength={80} /></label><label className="input-group"><span>Email address</span><input value={user?.email || ""} disabled /></label><button className="button button-primary" disabled={busy}>{busy ? <><LoaderCircle className="spin" size={15} /> Saving…</> : <>Save changes <ArrowRight size={15} /></>}</button></form></section>
+      <section className="panel settings-panel"><div className="panel-header"><div><h2>Change password</h2><p>Use a unique password with 8+ characters.</p></div><span className="metric-icon"><ShieldCheck size={17} /></span></div><form className="settings-form" onSubmit={changePassword} aria-busy={busy}><label className="input-group"><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required autoComplete="current-password" /></label><label className="input-group"><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required minLength={8} autoComplete="new-password" /></label><button className="button button-primary" disabled={busy}>{busy ? <><LoaderCircle className="spin" size={15} /> Updating…</> : <>Update password <ArrowRight size={15} /></>}</button></form></section>
       <section className="panel settings-panel theme-panel"><div className="panel-header"><div><h2>Appearance</h2><p>Choose the look that works for you.</p></div><span className="metric-icon"><Sun size={17} /></span></div><div className="theme-options"><ThemeChoice icon={<Moon size={18} />} label="Dark mode" selected={dark} onClick={() => setDark(true)} /><ThemeChoice icon={<Sun size={18} />} label="Light mode" selected={!dark} onClick={() => setDark(false)} /></div></section>
       <section className="panel settings-panel privacy-panel"><div className="panel-header"><div><h2>Privacy & data</h2><p>Click tracking is designed to be privacy-conscious.</p></div><span className="metric-icon"><ShieldCheck size={17} /></span></div><p>SmartURL stores click timestamps to provide aggregate link statistics. We do not store raw IP addresses, device fingerprints, geographic data, or referral details.</p></section>
     </div>
