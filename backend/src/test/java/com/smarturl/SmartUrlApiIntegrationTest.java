@@ -101,6 +101,45 @@ class SmartUrlApiIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void validatesAuthenticationRequestsAndReturnsStructuredApiErrors() {
+        ResponseEntity<Map> invalidRegistration = restTemplate.postForEntity(
+                url("/api/auth/register"),
+                Map.of("name", "A", "email", "not-an-email", "password", "short"),
+                Map.class);
+        assertEquals(HttpStatus.BAD_REQUEST, invalidRegistration.getStatusCode());
+        assertTrue(invalidRegistration.getBody().containsKey("message"));
+
+        String email = "login-" + UUID.randomUUID() + "@example.com";
+        String password = "correct-horse-42";
+        ResponseEntity<Map> registration = restTemplate.postForEntity(
+                url("/api/auth/register"),
+                Map.of("name", "Integration User", "email", email, "password", password),
+                Map.class);
+        assertEquals(HttpStatus.CREATED, registration.getStatusCode());
+
+        ResponseEntity<Map> login = restTemplate.postForEntity(
+                url("/api/auth/login"),
+                Map.of("email", email, "password", password),
+                Map.class);
+        assertEquals(HttpStatus.OK, login.getStatusCode());
+        assertNotNull(login.getBody().get("token"));
+
+        ResponseEntity<Map> badCredentials = restTemplate.postForEntity(
+                url("/api/auth/login"),
+                Map.of("email", email, "password", "incorrect-password"),
+                Map.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, badCredentials.getStatusCode());
+        assertTrue(badCredentials.getBody().containsKey("message"));
+
+        ResponseEntity<Map> missingShortLink = restTemplate.getForEntity(
+                url("/unknown-short-link"),
+                Map.class);
+        assertEquals(HttpStatus.NOT_FOUND, missingShortLink.getStatusCode());
+        assertTrue(missingShortLink.getBody().containsKey("message"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void registersCreatesTracksSearchesDisablesAndRevokesAccess() {
         String email = "user-" + UUID.randomUUID() + "@example.com";
         ResponseEntity<Map> registration = restTemplate.postForEntity(
