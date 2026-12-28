@@ -61,4 +61,23 @@ class ShortUrlRepositoryTest {
         entityManager.clear();
         assertEquals(1, urlRepository.findById(url.getId()).orElseThrow().getClickCount());
     }
+
+    @Test
+    void countsUsableAndExpiredLinksForOnlyTheirOwner() {
+        Instant now = Instant.parse("2026-01-01T12:00:00Z");
+        UserEntity owner = userRepository.saveAndFlush(
+                new UserEntity("Owner", "owner@example.com", "encoded-password"));
+        UserEntity other = userRepository.saveAndFlush(
+                new UserEntity("Other", "other@example.com", "encoded-password"));
+        urlRepository.save(new ShortUrl(owner, "https://example.com/no-expiry", "noexpiry", null));
+        urlRepository.save(new ShortUrl(owner, "https://example.com/future", "future01", now.plusSeconds(1)));
+        urlRepository.save(new ShortUrl(owner, "https://example.com/expired", "expired1", now.minusSeconds(1)));
+        ShortUrl disabled = new ShortUrl(owner, "https://example.com/disabled", "disabled1", now.minusSeconds(1));
+        disabled.setActive(false);
+        urlRepository.save(disabled);
+        urlRepository.save(new ShortUrl(other, "https://example.com/other", "other001", null));
+
+        assertEquals(2, urlRepository.countUsableByOwnerId(owner.getId(), now));
+        assertEquals(1, urlRepository.countExpiredByOwnerId(owner.getId(), now));
+    }
 }
