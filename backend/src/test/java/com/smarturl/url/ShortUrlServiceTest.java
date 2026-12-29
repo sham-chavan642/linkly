@@ -46,6 +46,17 @@ class ShortUrlServiceTest {
     }
 
     @Test
+    void rejectsMalformedAndOutOfRangeDestinationPortsBeforeDatabaseAccess() {
+        for (String url : java.util.List.of("https://example.com:", "https://example.com:65536")) {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                    () -> service.create(1L, new CreateUrlRequest(url, null, null)));
+
+            assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        }
+        verifyNoInteractions(urlRepository, userRepository);
+    }
+
+    @Test
     void rejectsExpirationThatIsNotInTheFuture() {
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> service.create(1L,
@@ -66,6 +77,18 @@ class ShortUrlServiceTest {
     }
 
     @Test
+    void rejectsDuplicateCustomAliasesBeforeCreatingALink() {
+        when(urlRepository.existsByShortCode("my-alias")).thenReturn(true);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L,
+                        new CreateUrlRequest("https://example.com", "my-alias", null)));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        verifyNoInteractions(userRepository);
+    }
+
+    @Test
     void recordsOnlyClicksThatPassTheAtomicActiveAndExpiryCheck() {
         ShortUrl url = mock(ShortUrl.class);
         when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
@@ -80,6 +103,18 @@ class ShortUrlServiceTest {
         assertEquals("https://example.com", destination);
         verify(clickEventRepository).save(any(ClickEvent.class));
         verify(urlRepository, never()).save(any(ShortUrl.class));
+    }
+
+    @Test
+    void missingShortCodeDoesNotRecordAClick() {
+        when(urlRepository.findByShortCode("missing1")).thenReturn(Optional.empty());
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordClick("missing1"));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+        verifyNoInteractions(clickEventRepository);
+        verify(urlRepository, never()).registerClickIfUsable(any(), any());
     }
 
     @Test

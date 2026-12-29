@@ -159,8 +159,8 @@ public class ShortUrlService {
                 urlRepository.countUsableByOwnerId(ownerId, now),
                 urlRepository.countExpiredByOwnerId(ownerId, now),
                 urlRepository.sumClicksByOwnerId(ownerId),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(7, ChronoUnit.DAYS)),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(30, ChronoUnit.DAYS)),
+                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(7, ChronoUnit.DAYS)),
+                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(30, ChronoUnit.DAYS)),
                 topClicks,
                 dailyClicks(clickEventRepository.dailyClicksByOwner(ownerId, now.minus(30, ChronoUnit.DAYS))),
                 topLinks);
@@ -213,7 +213,8 @@ public class ShortUrlService {
             String scheme = uri.getScheme();
             if (scheme == null || !(scheme.toLowerCase(Locale.ROOT).equals("http")
                     || scheme.toLowerCase(Locale.ROOT).equals("https"))
-                    || uri.getHost() == null || uri.getUserInfo() != null) {
+                    || uri.getHost() == null || uri.getUserInfo() != null
+                    || uri.getPort() > 65_535 || uri.getRawAuthority().endsWith(":")) {
                 throw new IllegalArgumentException();
             }
             return uri.toASCIIString();

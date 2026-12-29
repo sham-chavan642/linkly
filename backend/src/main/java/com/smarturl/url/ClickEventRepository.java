@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ClickEventRepository extends JpaRepository<ClickEvent, Long> {
-    long countByUrlOwnerIdAndClickedAtAfter(Long ownerId, Instant after);
+    long countByUrlOwnerIdAndClickedAtGreaterThanEqual(Long ownerId, Instant from);
     Page<ClickEvent> findAllByUrlIdOrderByClickedAtDesc(Long urlId, Pageable pageable);
 
     @Query(value = """

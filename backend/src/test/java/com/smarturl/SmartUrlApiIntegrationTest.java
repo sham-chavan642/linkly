@@ -41,6 +41,14 @@ class SmartUrlApiIntegrationTest {
         ResponseEntity<String> anonymousResponse = restTemplate.getForEntity(url("/api/urls"), String.class);
         assertEquals(HttpStatus.UNAUTHORIZED, anonymousResponse.getStatusCode());
 
+        ResponseEntity<Map> invalidTokenResponse = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.GET,
+                authenticated("not-a-valid-token", null),
+                Map.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, invalidTokenResponse.getStatusCode());
+        assertTrue(invalidTokenResponse.getBody().containsKey("message"));
+
         String ownerToken = registerAndGetToken("owner-" + UUID.randomUUID() + "@example.com");
         String otherToken = registerAndGetToken("other-" + UUID.randomUUID() + "@example.com");
         ResponseEntity<Map> createdLink = restTemplate.exchange(

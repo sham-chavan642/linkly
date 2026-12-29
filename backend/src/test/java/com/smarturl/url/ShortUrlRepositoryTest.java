@@ -63,6 +63,20 @@ class ShortUrlRepositoryTest {
     }
 
     @Test
+    void includesClicksExactlyAtTheAnalyticsWindowStart() {
+        UserEntity owner = userRepository.saveAndFlush(
+                new UserEntity("Owner", "owner@example.com", "encoded-password"));
+        ShortUrl url = urlRepository.saveAndFlush(
+                new ShortUrl(owner, "https://example.com", "boundary1", null));
+        ClickEvent event = clickEventRepository.saveAndFlush(new ClickEvent(url));
+
+        assertEquals(1, clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(
+                owner.getId(), event.getClickedAt()));
+        assertEquals(1L, ((Number) clickEventRepository.dailyClicksByOwner(
+                owner.getId(), event.getClickedAt()).get(0)[1]).longValue());
+    }
+
+    @Test
     void countsUsableAndExpiredLinksForOnlyTheirOwner() {
         Instant now = Instant.parse("2026-01-01T12:00:00Z");
         UserEntity owner = userRepository.saveAndFlush(
