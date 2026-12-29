@@ -46,6 +46,17 @@ class ShortUrlServiceTest {
     }
 
     @Test
+    void rejectsMalformedAndOutOfRangeDestinationPortsBeforeDatabaseAccess() {
+        for (String url : java.util.List.of("https://example.com:", "https://example.com:65536")) {
+            ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                    () -> service.create(1L, new CreateUrlRequest(url, null, null)));
+
+            assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        }
+        verifyNoInteractions(urlRepository, userRepository);
+    }
+
+    @Test
     void rejectsExpirationThatIsNotInTheFuture() {
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
                 () -> service.create(1L,
@@ -63,6 +74,18 @@ class ShortUrlServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
         verifyNoInteractions(urlRepository, userRepository);
+    }
+
+    @Test
+    void rejectsDuplicateCustomAliasesBeforeCreatingALink() {
+        when(urlRepository.existsByShortCode("my-alias")).thenReturn(true);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.create(1L,
+                        new CreateUrlRequest("https://example.com", "my-alias", null)));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        verifyNoInteractions(userRepository);
     }
 
     @Test

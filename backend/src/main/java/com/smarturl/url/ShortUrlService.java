@@ -213,7 +213,8 @@ public class ShortUrlService {
             String scheme = uri.getScheme();
             if (scheme == null || !(scheme.toLowerCase(Locale.ROOT).equals("http")
                     || scheme.toLowerCase(Locale.ROOT).equals("https"))
-                    || uri.getHost() == null || uri.getUserInfo() != null) {
+                    || uri.getHost() == null || uri.getUserInfo() != null
+                    || uri.getPort() > 65_535 || uri.getRawAuthority().endsWith(":")) {
                 throw new IllegalArgumentException();
             }
             return uri.toASCIIString();
