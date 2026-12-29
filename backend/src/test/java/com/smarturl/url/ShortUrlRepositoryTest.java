@@ -69,11 +69,14 @@ class ShortUrlRepositoryTest {
         ShortUrl url = urlRepository.saveAndFlush(
                 new ShortUrl(owner, "https://example.com", "boundary1", null));
         ClickEvent event = clickEventRepository.saveAndFlush(new ClickEvent(url));
+        Long eventId = event.getId();
+        entityManager.clear();
+        Instant persistedClickedAt = clickEventRepository.findById(eventId).orElseThrow().getClickedAt();
 
         assertEquals(1, clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(
-                owner.getId(), event.getClickedAt()));
+                owner.getId(), persistedClickedAt));
         assertEquals(1L, ((Number) clickEventRepository.dailyClicksByOwner(
-                owner.getId(), event.getClickedAt()).get(0)[1]).longValue());
+                owner.getId(), persistedClickedAt).get(0)[1]).longValue());
     }
 
     @Test
