@@ -159,8 +159,8 @@ public class ShortUrlService {
                 urlRepository.countUsableByOwnerId(ownerId, now),
                 urlRepository.countExpiredByOwnerId(ownerId, now),
                 urlRepository.sumClicksByOwnerId(ownerId),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(7, ChronoUnit.DAYS)),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtAfter(ownerId, now.minus(30, ChronoUnit.DAYS)),
+                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(7, ChronoUnit.DAYS)),
+                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(30, ChronoUnit.DAYS)),
                 topClicks,
                 dailyClicks(clickEventRepository.dailyClicksByOwner(ownerId, now.minus(30, ChronoUnit.DAYS))),
                 topLinks);

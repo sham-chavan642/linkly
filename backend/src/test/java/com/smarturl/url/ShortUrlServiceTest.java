@@ -106,6 +106,18 @@ class ShortUrlServiceTest {
     }
 
     @Test
+    void missingShortCodeDoesNotRecordAClick() {
+        when(urlRepository.findByShortCode("missing1")).thenReturn(Optional.empty());
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordClick("missing1"));
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+        verifyNoInteractions(clickEventRepository);
+        verify(urlRepository, never()).registerClickIfUsable(any(), any());
+    }
+
+    @Test
     void doesNotRecordEventWhenLinkBecomesUnavailableDuringClick() {
         ShortUrl url = mock(ShortUrl.class);
         when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
