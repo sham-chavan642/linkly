@@ -3,12 +3,16 @@ package com.smarturl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -18,8 +22,10 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureMockMvc
 @TestPropertySource(properties = {
         "spring.datasource.url=jdbc:h2:mem:smarturl-integration;MODE=MySQL;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver",
@@ -33,6 +39,7 @@ import org.springframework.test.context.TestPropertySource;
 })
 class SmartUrlApiIntegrationTest {
     @Autowired private TestRestTemplate restTemplate;
+    @Autowired private MockMvc mockMvc;
     @LocalServerPort private int port;
 
     @Test
@@ -105,6 +112,41 @@ class SmartUrlApiIntegrationTest {
                 Map.class);
         assertEquals(HttpStatus.BAD_REQUEST, missingActive.getStatusCode());
         assertTrue(missingActive.getBody().containsKey("message"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void redirectReturnsFoundWithLocationInsteadOfFollowingDestination() throws Exception {
+        String token = registerAndGetToken("redirect-" + UUID.randomUUID() + "@example.com");
+        ResponseEntity<Map> createdLink = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                authenticated(token, Map.of(
+                        "originalUrl", "https://destination.example/landing",
+                        "customAlias", "redirect-link")),
+                Map.class);
+        assertEquals(HttpStatus.CREATED, createdLink.getStatusCode());
+
+        mockMvc.perform(get("/redirect-link"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "https://destination.example/landing"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void rejectsAliasesOutsideTheDocumentedFormat() {
+        String token = registerAndGetToken("alias-validation-" + UUID.randomUUID() + "@example.com");
+
+        ResponseEntity<Map> response = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                authenticated(token, Map.of(
+                        "originalUrl", "https://example.com",
+                        "customAlias", "not a valid alias")),
+                Map.class);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertTrue(response.getBody().containsKey("message"));
     }
 
     @Test

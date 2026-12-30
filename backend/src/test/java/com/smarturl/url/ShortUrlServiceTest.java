@@ -118,6 +118,35 @@ class ShortUrlServiceTest {
     }
 
     @Test
+    void disabledLinkDoesNotRecordAClick() {
+        ShortUrl url = mock(ShortUrl.class);
+        when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
+        when(url.isActive()).thenReturn(false);
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordClick("code1234"));
+
+        assertEquals(HttpStatus.GONE, error.getStatusCode());
+        verify(urlRepository, never()).registerClickIfUsable(any(), any());
+        verifyNoInteractions(clickEventRepository);
+    }
+
+    @Test
+    void expiredLinkDoesNotRecordAClick() {
+        ShortUrl url = mock(ShortUrl.class);
+        when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
+        when(url.isActive()).thenReturn(true);
+        when(url.getExpiresAt()).thenReturn(Instant.now().minusSeconds(1));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordClick("code1234"));
+
+        assertEquals(HttpStatus.GONE, error.getStatusCode());
+        verify(urlRepository, never()).registerClickIfUsable(any(), any());
+        verifyNoInteractions(clickEventRepository);
+    }
+
+    @Test
     void doesNotRecordEventWhenLinkBecomesUnavailableDuringClick() {
         ShortUrl url = mock(ShortUrl.class);
         when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
