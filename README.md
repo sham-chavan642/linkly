@@ -66,27 +66,108 @@ Requirements: Node.js 20+, Java 21+, Maven 3.9+, and MySQL 8.
 
 Flyway creates the schema on the first API startup. For a database that already contains tables from an earlier version, back it up and prepare a reviewed baseline/migration before enabling schema validation; the initial V1 migration is intended for a new empty database.
 
-## API outline
+## REST API
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| POST | `/api/auth/register` | Register and return an access token |
-| POST | `/api/auth/login` | Authenticate and return an access token |
-| POST | `/api/auth/logout` | Revoke previously issued access tokens |
-| POST | `/api/urls` | Create a short URL |
-| GET | `/api/urls?page=0&size=10&search=docs&status=active` | Search, filter, and paginate the signed-in user's links |
-| GET | `/api/urls/{id}` | Get owned URL details and daily clicks |
-| GET | `/api/urls/{id}/clicks?page=0&size=10` | Get paged click timestamps without visitor identifiers |
-| PUT | `/api/urls/{id}/alias` | Change an owned URL's alias |
-| PATCH | `/api/urls/{id}/active` | Enable or disable an owned URL |
-| DELETE | `/api/urls/{id}` | Delete an owned URL |
-| GET | `/api/analytics/summary` | Get aggregate statistics for the signed-in user |
-| GET | `/{shortCode}` | Record a click and redirect |
-| GET/PUT | `/api/users/me` | Read or update the signed-in user's profile |
-| PUT | `/api/users/me/password` | Change password and revoke current sessions |
-| GET | `/actuator/health` | Readiness status |
+The API is served from the same origin as the frontend in Docker Compose (`http://localhost`). For local development, use `http://localhost:8080`. JSON request bodies use `Content-Type: application/json`.
 
-Protected API requests use `Authorization: Bearer <token>`. Destinations must be valid HTTP or HTTPS URLs. The service never fetches a destination URL.
+### Authentication and access
+
+Register and login are public. They return a signed JWT in the `token` field; send it as `Authorization: Bearer <token>` on all `/api/urls`, `/api/analytics`, and `/api/users/me` requests. Logout requires a valid token and revokes existing tokens for that account. The public short-code redirect and `/actuator/health` do not require authentication. The API is stateless and does not issue refresh tokens.
+
+| Method | Path | Access | Success |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | Public | `201 Created`, auth response |
+| POST | `/api/auth/login` | Public | `200 OK`, auth response |
+| POST | `/api/auth/logout` | Bearer token | `204 No Content` |
+| POST | `/api/urls` | Bearer token | `201 Created`, URL response |
+| GET | `/api/urls` | Bearer token | `200 OK`, paged URL responses |
+| GET | `/api/urls/{id}` | Bearer token; owned links only | `200 OK`, URL response with daily clicks |
+| GET | `/api/urls/{id}/clicks` | Bearer token; owned links only | `200 OK`, paged click timestamps |
+| PUT | `/api/urls/{id}/alias` | Bearer token; owned links only | `200 OK`, updated URL response |
+| PATCH | `/api/urls/{id}/active` | Bearer token; owned links only | `200 OK`, updated URL response |
+| DELETE | `/api/urls/{id}` | Bearer token; owned links only | `204 No Content` |
+| GET | `/api/analytics/summary` | Bearer token | `200 OK`, aggregate analytics |
+| GET | `/api/users/me` | Bearer token | `200 OK`, profile |
+| PUT | `/api/users/me` | Bearer token | `200 OK`, updated profile |
+| PUT | `/api/users/me/password` | Bearer token | `204 No Content` |
+| GET | `/{shortCode}` | Public | `302 Found`, `Location` header |
+| GET | `/actuator/health` | Public | `200 OK` when healthy |
+
+### Request examples
+
+Register (`name`: 2-80 characters, valid email up to 254 characters, password: 8-72 characters):
+
+```http
+POST /api/auth/register
+Content-Type: application/json
+
+{"name":"Sam Example","email":"sam@example.com","password":"correct-horse-42"}
+```
+
+Create a link (destination: at most 2048 characters and a valid `http` or `https` URL; optional alias: 4-40 letters, numbers, `_` or `-`; optional expiry: ISO-8601 instant in the future):
+
+```http
+POST /api/urls
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"originalUrl":"https://example.com/guides","customAlias":"my-guides","expiresAt":"2030-01-01T00:00:00Z"}
+```
+
+List links with optional `search` (up to 200 characters), `status` (`all`, `active`, `expired`, or `disabled`), and Spring Data `page`/`size` parameters. Page numbering starts at zero; URL-list page size is capped at 50. Click history uses the same paging parameters and caps its page size at 100.
+
+```http
+GET /api/urls?page=0&size=10&search=guides&status=active
+Authorization: Bearer <token>
+```
+
+Change an alias with `PUT /api/urls/{id}/alias` and `{"customAlias":"new-guides"}`. Toggle availability with `PATCH /api/urls/{id}/active` and `{"active":false}`. Change a profile with `PUT /api/users/me` and `{"name":"Sam Example"}`; change a password with `PUT /api/users/me/password` and `{"currentPassword":"old-password","newPassword":"new-password-42"}`.
+
+### Response examples
+
+Registration and login return the same shape:
+
+```json
+{
+  "token": "<signed-jwt>",
+  "user": {
+    "id": 12,
+    "name": "Sam Example",
+    "email": "sam@example.com",
+    "createdAt": "2026-01-01T12:00:00Z"
+  }
+}
+```
+
+URL creation and URL updates return:
+
+```json
+{
+  "id": 34,
+  "originalUrl": "https://example.com/guides",
+  "shortCode": "my-guides",
+  "shortUrl": "http://localhost/my-guides",
+  "clickCount": 0,
+  "active": true,
+  "createdAt": "2026-01-01T12:00:00Z",
+  "expiresAt": "2030-01-01T00:00:00Z",
+  "dailyClicks": []
+}
+```
+
+For `GET /{shortCode}`, the API does not return a JSON body: it responds with `302 Found` and a `Location` header containing the destination. Each successful redirect records a click. Disabled or expired links return `410 Gone`; unknown codes return `404 Not Found`.
+
+### Validation and errors
+
+API errors use a JSON object with a `message` field, for example:
+
+```json
+{"message":"Enter a valid http or https URL."}
+```
+
+Common statuses are `400 Bad Request` for invalid fields, parameters, or URL input; `401 Unauthorized` when credentials are incorrect or a bearer token is missing, invalid, expired, or revoked; `404 Not Found` for unknown resources or links not owned by the caller; `409 Conflict` for duplicate email/alias values; and `410 Gone` for disabled or expired short links. A request body that cannot be parsed also returns `400`. Authentication requests may be rate-limited by the Docker Compose Nginx proxy and receive `429 Too Many Requests`; deployments bypassing that proxy must provide equivalent edge rate limiting.
+
+Destinations must be valid HTTP or HTTPS URLs and may not include embedded user information. Reserved aliases such as `login` and `register` are rejected. SmartURL redirects to the destination but never fetches it.
 
 ## Checks
 
