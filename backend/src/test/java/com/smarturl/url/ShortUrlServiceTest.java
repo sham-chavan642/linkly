@@ -27,13 +27,14 @@ class ShortUrlServiceTest {
     @Mock private ShortUrlRepository urlRepository;
     @Mock private ClickEventRepository clickEventRepository;
     @Mock private UserRepository userRepository;
+    @Mock private ClickEventPublisher clickEventPublisher;
 
     private ShortUrlService service;
 
     @BeforeEach
     void setUp() {
         service = new ShortUrlService(urlRepository, clickEventRepository, userRepository,
-                new ShortCodeGenerator(), "https://short.example");
+                new ShortCodeGenerator(), clickEventPublisher, "https://short.example");
     }
 
     @Test
@@ -101,7 +102,7 @@ class ShortUrlServiceTest {
         String destination = service.recordClick("code1234");
 
         assertEquals("https://example.com", destination);
-        verify(clickEventRepository).save(any(ClickEvent.class));
+        verify(clickEventPublisher).publish(eq(url), any(Instant.class));
         verify(urlRepository, never()).save(any(ShortUrl.class));
     }
 
@@ -114,6 +115,7 @@ class ShortUrlServiceTest {
 
         assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
         verifyNoInteractions(clickEventRepository);
+        verifyNoInteractions(clickEventPublisher);
         verify(urlRepository, never()).registerClickIfUsable(any(), any());
     }
 

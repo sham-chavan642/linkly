@@ -30,6 +30,7 @@ public class ShortUrlService {
     private final ClickEventRepository clickEventRepository;
     private final UserRepository userRepository;
     private final ShortCodeGenerator codeGenerator;
+    private final ClickEventPublisher clickEventPublisher;
     private final String publicBaseUrl;
 
     public ShortUrlService(
@@ -37,11 +38,13 @@ public class ShortUrlService {
             ClickEventRepository clickEventRepository,
             UserRepository userRepository,
             ShortCodeGenerator codeGenerator,
+            ClickEventPublisher clickEventPublisher,
             @Value("${app.public-base-url}") String publicBaseUrl) {
         this.urlRepository = urlRepository;
         this.clickEventRepository = clickEventRepository;
         this.userRepository = userRepository;
         this.codeGenerator = codeGenerator;
+        this.clickEventPublisher = clickEventPublisher;
         this.publicBaseUrl = publicBaseUrl.replaceAll("/+$", "");
     }
 
@@ -141,10 +144,11 @@ public class ShortUrlService {
         if (url.getExpiresAt() != null && !url.getExpiresAt().isAfter(Instant.now())) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link has expired.");
         }
-        if (urlRepository.registerClickIfUsable(url.getId(), Instant.now()) == 0) {
+        Instant clickedAt = Instant.now();
+        if (urlRepository.registerClickIfUsable(url.getId(), clickedAt) == 0) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link is no longer available.");
         }
-        clickEventRepository.save(new ClickEvent(url));
+        clickEventPublisher.publish(url, clickedAt);
         return url.getOriginalUrl();
     }
 
