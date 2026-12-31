@@ -279,25 +279,29 @@ function Dashboard() {
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError("");
-    Promise.all([api.get("/analytics/summary"), api.get("/urls", { params: { page: 0, size: 5 } })])
-      .then(([stats, urls]) => { if (active) { setSummary(stats.data || null); setLinks(getPageContent(urls.data)); } })
-      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const load = () => {
+      setLoading(true);
+      setError("");
+      Promise.all([api.get("/analytics/summary"), api.get("/urls", { params: { page: 0, size: 5 } })])
+        .then(([stats, urls]) => { if (active) { setSummary(stats.data || null); setLinks(getPageContent(urls.data)); } })
+        .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+        .finally(() => { if (active) setLoading(false); });
+    };
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [reload]);
   return <><PageTitle eyebrow="MONDAY, LET'S MAKE IT COUNT" title="Your overview" description="Here’s how your links are doing." actions={<Link to="/app/links" className="button button-primary"><Plus size={17} /> Create a link</Link>} />
     {error && <Notice message={error} onRetry={() => setReload(reload + 1)} />}
     <div className="metric-grid">
-      <MetricCard title="Total clicks" value={formatNumber(summary?.totalClicks)} change="+12.8%" icon={<Activity size={17} />} trend="up" loading={loading} />
+      <MetricCard title="Total clicks" value={formatNumber(summary?.totalClicks)} change={formatPercent(summary?.weekChangePercent)} icon={<Activity size={17} />} trend={summary?.weekChangePercent >= 0 ? "up" : "down"} loading={loading} />
       <MetricCard title="Links created" value={formatNumber(summary?.totalUrls)} icon={<Link2 size={17} />} detail="Across your workspace" loading={loading} />
       <MetricCard title="Active links" value={formatNumber(summary?.activeUrls)} icon={<Zap size={17} />} detail="Ready to share" loading={loading} />
-      <MetricCard title="Clicks this month" value={formatNumber(summary?.monthClicks)} change="+8.2%" icon={<TrendingUp size={17} />} trend="up" loading={loading} />
+      <MetricCard title="Clicks this month" value={formatNumber(summary?.monthClicks)} change={formatPercent(summary?.monthChangePercent)} icon={<TrendingUp size={17} />} trend={summary?.monthChangePercent >= 0 ? "up" : "down"} loading={loading} />
     </div>
     <div className="dashboard-grid">
       <section className="panel analytics-panel"><div className="panel-header"><div><h2>Click activity</h2><p>A look at your link performance</p></div><span className="period-chip"><span className="live-dot" /> Last 7 days <ChevronDown size={14} /></span></div>
-        <div className="chart-summary"><strong>{formatNumber(summary?.totalClicks)}</strong><span>total clicks</span><small><ArrowUpRight size={13} /> 12.8% <span>vs. last week</span></small></div>
+        <div className="chart-summary"><strong>{formatNumber(summary?.totalClicks)}</strong><span>total clicks</span><small>{formatPercent(summary?.weekChangePercent) || "No prior period"} <span>vs. last week</span></small></div>
         <TrendChart data={summary?.dailyClicks || []} />
       </section>
       <QuickCreate onCreated={() => setReload(reload + 1)} />
@@ -392,16 +396,20 @@ function AnalyticsPage() {
   const [reload, setReload] = useState(0);
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError("");
-    api.get("/analytics/summary")
-      .then(({ data: value }) => { if (active) setData(value || null); })
-      .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const load = () => {
+      setLoading(true);
+      setError("");
+      api.get("/analytics/summary")
+        .then(({ data: value }) => { if (active) setData(value || null); })
+        .catch((requestError) => { if (active) setError(getErrorMessage(requestError)); })
+        .finally(() => { if (active) setLoading(false); });
+    };
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [reload]);
   return <><PageTitle eyebrow="PERFORMANCE, AT A GLANCE" title="Analytics" description="Understand how your audience engages with your links." actions={<span className="period-chip"><span className="live-dot" /> Last 30 days <ChevronDown size={14} /></span>} />{error && <Notice message={error} onRetry={() => setReload((value) => value + 1)} />}
-    <div className="metric-grid analytics-metrics"><MetricCard title="Total clicks" value={formatNumber(data?.totalClicks)} change="+12.8%" trend="up" icon={<Activity size={17} />} loading={loading && !data} /><MetricCard title="This week" value={formatNumber(data?.weekClicks)} icon={<BarChart3 size={17} />} detail="Clicks in the last 7 days" loading={loading && !data} /><MetricCard title="This month" value={formatNumber(data?.monthClicks)} change="+8.2%" trend="up" icon={<TrendingUp size={17} />} loading={loading && !data} /><MetricCard title="Top link clicks" value={formatNumber(data?.topLinkClicks)} icon={<Link2 size={17} />} detail="Most-clicked link" loading={loading && !data} /></div>
+    <div className="metric-grid analytics-metrics"><MetricCard title="Total clicks" value={formatNumber(data?.totalClicks)} change={formatPercent(data?.weekChangePercent)} trend={data?.weekChangePercent >= 0 ? "up" : "down"} icon={<Activity size={17} />} loading={loading && !data} /><MetricCard title="This week" value={formatNumber(data?.weekClicks)} icon={<BarChart3 size={17} />} detail="Clicks in the last 7 days" loading={loading && !data} /><MetricCard title="This month" value={formatNumber(data?.monthClicks)} change={formatPercent(data?.monthChangePercent)} trend={data?.monthChangePercent >= 0 ? "up" : "down"} icon={<TrendingUp size={17} />} loading={loading && !data} /><MetricCard title="Top link clicks" value={formatNumber(data?.topLinkClicks)} icon={<Link2 size={17} />} detail="Most-clicked link" loading={loading && !data} /></div>
     <section className="panel analytics-panel analytics-full"><div className="panel-header"><div><h2>Click trends</h2><p>Daily clicks across all of your links</p></div><span className="chart-legend"><i /> Clicks</span></div><div className="large-chart"><TrendChart data={data?.dailyClicks || []} /></div></section>
     <section className="panel top-links-panel" aria-busy={loading}><div className="panel-header"><div><h2>Top performing links</h2><p>Your most clicked links</p></div><Link to="/app/links" className="text-link">All links <ArrowRight size={14} /></Link></div>{loading && <p className="loading-message" role="status">Loading top links…</p>}<LinksTable links={getPageContent(data?.topLinks)} compact />{!loading && !error && getPageContent(data?.topLinks).length === 0 && <EmptyState title="No top links yet" text="Create a link to start tracking its performance." />}</section>
     <p className="privacy-note"><ShieldCheck size={15} /> SmartURL only displays aggregate click totals. We do not collect raw IP addresses, device fingerprints, or geographic data.</p>
@@ -602,6 +610,11 @@ function getTotalPages(response) {
 
 function formatNumber(number) {
   return number == null ? "—" : new Intl.NumberFormat("en").format(number);
+}
+function formatPercent(number) {
+  if (number == null) return null;
+  const rounded = Math.round(number * 10) / 10;
+  return `${rounded >= 0 ? "+" : ""}${rounded}%`;
 }
 function formatDate(value) {
   if (!value) return "—";

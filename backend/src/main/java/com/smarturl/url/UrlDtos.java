@@ -44,6 +44,8 @@ public final class UrlDtos {
             long totalClicks,
             long weekClicks,
             long monthClicks,
+            Double weekChangePercent,
+            Double monthChangePercent,
             long topLinkClicks,
             List<DailyClick> dailyClicks,
             List<UrlResponse> topLinks) {}

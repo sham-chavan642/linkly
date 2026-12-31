@@ -30,6 +30,7 @@ public class ShortUrlService {
     private final ClickEventRepository clickEventRepository;
     private final UserRepository userRepository;
     private final ShortCodeGenerator codeGenerator;
+    private final ClickEventPublisher clickEventPublisher;
     private final String publicBaseUrl;
 
     public ShortUrlService(
@@ -37,11 +38,13 @@ public class ShortUrlService {
             ClickEventRepository clickEventRepository,
             UserRepository userRepository,
             ShortCodeGenerator codeGenerator,
+            ClickEventPublisher clickEventPublisher,
             @Value("${app.public-base-url}") String publicBaseUrl) {
         this.urlRepository = urlRepository;
         this.clickEventRepository = clickEventRepository;
         this.userRepository = userRepository;
         this.codeGenerator = codeGenerator;
+        this.clickEventPublisher = clickEventPublisher;
         this.publicBaseUrl = publicBaseUrl.replaceAll("/+$", "");
     }
 
@@ -141,10 +144,11 @@ public class ShortUrlService {
         if (url.getExpiresAt() != null && !url.getExpiresAt().isAfter(Instant.now())) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link has expired.");
         }
-        if (urlRepository.registerClickIfUsable(url.getId(), Instant.now()) == 0) {
+        Instant clickedAt = Instant.now();
+        if (urlRepository.registerClickIfUsable(url.getId(), clickedAt) == 0) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link is no longer available.");
         }
-        clickEventRepository.save(new ClickEvent(url));
+        clickEventPublisher.publish(url, clickedAt);
         return url.getOriginalUrl();
     }
 
@@ -154,13 +158,25 @@ public class ShortUrlService {
         List<UrlResponse> topLinks = urlRepository.findTopByOwnerId(ownerId, PageRequest.of(0, 5))
                 .stream().map(url -> toResponse(url, List.of())).toList();
         long topClicks = topLinks.isEmpty() ? 0 : topLinks.get(0).clickCount();
+        Instant weekStart = now.minus(7, ChronoUnit.DAYS);
+        Instant previousWeekStart = now.minus(14, ChronoUnit.DAYS);
+        Instant monthStart = now.minus(30, ChronoUnit.DAYS);
+        Instant previousMonthStart = now.minus(60, ChronoUnit.DAYS);
+        long weekClicks = clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, weekStart);
+        long previousWeekClicks = clickEventRepository
+                .countByUrlOwnerIdAndClickedAtGreaterThanEqualAndClickedAtLessThan(ownerId, previousWeekStart, weekStart);
+        long monthClicks = clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, monthStart);
+        long previousMonthClicks = clickEventRepository
+                .countByUrlOwnerIdAndClickedAtGreaterThanEqualAndClickedAtLessThan(ownerId, previousMonthStart, monthStart);
         return new AnalyticsSummary(
                 urlRepository.countByOwnerId(ownerId),
                 urlRepository.countUsableByOwnerId(ownerId, now),
                 urlRepository.countExpiredByOwnerId(ownerId, now),
                 urlRepository.sumClicksByOwnerId(ownerId),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(7, ChronoUnit.DAYS)),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(30, ChronoUnit.DAYS)),
+                weekClicks,
+                monthClicks,
+                changePercent(weekClicks, previousWeekClicks),
+                changePercent(monthClicks, previousMonthClicks),
                 topClicks,
                 dailyClicks(clickEventRepository.dailyClicksByOwner(ownerId, now.minus(30, ChronoUnit.DAYS))),
                 topLinks);
@@ -190,6 +206,11 @@ public class ShortUrlService {
 
     private List<DailyClick> dailyClicks(List<Object[]> rows) {
         return rows.stream().map(row -> new DailyClick(row[0].toString(), ((Number) row[1]).longValue())).toList();
+    }
+
+    private Double changePercent(long current, long previous) {
+        if (previous == 0) return null;
+        return ((double) (current - previous) / previous) * 100.0;
     }
 
     private String generateUniqueCode() {

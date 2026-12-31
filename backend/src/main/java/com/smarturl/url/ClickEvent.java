@@ -16,7 +16,8 @@ import java.time.Instant;
 @Entity
 @Table(name = "click_events", indexes = {
         @Index(name = "idx_click_events_url_time", columnList = "url_id,clicked_at"),
-        @Index(name = "idx_click_events_time", columnList = "clicked_at")
+        @Index(name = "idx_click_events_time", columnList = "clicked_at"),
+        @Index(name = "uk_click_events_event_id", columnList = "event_id", unique = true)
 })
 public class ClickEvent {
     @Id
@@ -30,18 +31,30 @@ public class ClickEvent {
     @Column(name = "clicked_at", nullable = false, updatable = false)
     private Instant clickedAt;
 
+    @Column(name = "event_id", nullable = false, unique = true, length = 36)
+    private String eventId;
+
     protected ClickEvent() {
     }
 
     public ClickEvent(ShortUrl url) {
         this.url = url;
+        this.eventId = java.util.UUID.randomUUID().toString();
+    }
+
+    public ClickEvent(ShortUrl url, ClickEventPayload payload) {
+        this.url = url;
+        this.eventId = payload.eventId();
+        this.clickedAt = payload.clickedAt();
     }
 
     @PrePersist
     void setClickedAt() {
-        clickedAt = Instant.now();
+        if (clickedAt == null) clickedAt = Instant.now();
+        if (eventId == null) eventId = java.util.UUID.randomUUID().toString();
     }
 
     public Long getId() { return id; }
     public Instant getClickedAt() { return clickedAt; }
+    public String getEventId() { return eventId; }
 }
