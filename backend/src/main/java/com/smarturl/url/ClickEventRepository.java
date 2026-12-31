@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface ClickEventRepository extends JpaRepository<ClickEvent, Long> {
     long countByUrlOwnerIdAndClickedAtGreaterThanEqual(Long ownerId, Instant from);
+    long countByUrlOwnerIdAndClickedAtGreaterThanEqualAndClickedAtLessThan(
+            Long ownerId, Instant from, Instant to);
     boolean existsByEventId(String eventId);
     Page<ClickEvent> findAllByUrlIdOrderByClickedAtDesc(Long urlId, Pageable pageable);
 

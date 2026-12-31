@@ -158,13 +158,25 @@ public class ShortUrlService {
         List<UrlResponse> topLinks = urlRepository.findTopByOwnerId(ownerId, PageRequest.of(0, 5))
                 .stream().map(url -> toResponse(url, List.of())).toList();
         long topClicks = topLinks.isEmpty() ? 0 : topLinks.get(0).clickCount();
+        Instant weekStart = now.minus(7, ChronoUnit.DAYS);
+        Instant previousWeekStart = now.minus(14, ChronoUnit.DAYS);
+        Instant monthStart = now.minus(30, ChronoUnit.DAYS);
+        Instant previousMonthStart = now.minus(60, ChronoUnit.DAYS);
+        long weekClicks = clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, weekStart);
+        long previousWeekClicks = clickEventRepository
+                .countByUrlOwnerIdAndClickedAtGreaterThanEqualAndClickedAtLessThan(ownerId, previousWeekStart, weekStart);
+        long monthClicks = clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, monthStart);
+        long previousMonthClicks = clickEventRepository
+                .countByUrlOwnerIdAndClickedAtGreaterThanEqualAndClickedAtLessThan(ownerId, previousMonthStart, monthStart);
         return new AnalyticsSummary(
                 urlRepository.countByOwnerId(ownerId),
                 urlRepository.countUsableByOwnerId(ownerId, now),
                 urlRepository.countExpiredByOwnerId(ownerId, now),
                 urlRepository.sumClicksByOwnerId(ownerId),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(7, ChronoUnit.DAYS)),
-                clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(ownerId, now.minus(30, ChronoUnit.DAYS)),
+                weekClicks,
+                monthClicks,
+                changePercent(weekClicks, previousWeekClicks),
+                changePercent(monthClicks, previousMonthClicks),
                 topClicks,
                 dailyClicks(clickEventRepository.dailyClicksByOwner(ownerId, now.minus(30, ChronoUnit.DAYS))),
                 topLinks);
@@ -194,6 +206,11 @@ public class ShortUrlService {
 
     private List<DailyClick> dailyClicks(List<Object[]> rows) {
         return rows.stream().map(row -> new DailyClick(row[0].toString(), ((Number) row[1]).longValue())).toList();
+    }
+
+    private Double changePercent(long current, long previous) {
+        if (previous == 0) return null;
+        return ((double) (current - previous) / previous) * 100.0;
     }
 
     private String generateUniqueCode() {

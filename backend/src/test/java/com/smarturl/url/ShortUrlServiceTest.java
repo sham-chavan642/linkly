@@ -163,4 +163,26 @@ class ShortUrlServiceTest {
         assertEquals(HttpStatus.GONE, error.getStatusCode());
         verify(clickEventRepository, never()).save(any(ClickEvent.class));
     }
+
+    @Test
+    void calculatesPeriodClicksAndComparisonsFromRealEvents() {
+        when(urlRepository.findTopByOwnerId(eq(1L), any())).thenReturn(java.util.List.of());
+        when(urlRepository.countByOwnerId(1L)).thenReturn(3L);
+        when(urlRepository.countUsableByOwnerId(eq(1L), any(Instant.class))).thenReturn(2L);
+        when(urlRepository.countExpiredByOwnerId(eq(1L), any(Instant.class))).thenReturn(1L);
+        when(urlRepository.sumClicksByOwnerId(1L)).thenReturn(18L);
+        when(clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqual(eq(1L), any(Instant.class)))
+                .thenReturn(12L, 18L);
+        when(clickEventRepository.countByUrlOwnerIdAndClickedAtGreaterThanEqualAndClickedAtLessThan(
+                eq(1L), any(Instant.class), any(Instant.class))).thenReturn(8L, 12L);
+        when(clickEventRepository.dailyClicksByOwner(eq(1L), any(Instant.class))).thenReturn(java.util.List.of());
+
+        UrlDtos.AnalyticsSummary summary = service.summary(1L);
+
+        assertEquals(18L, summary.totalClicks());
+        assertEquals(12L, summary.weekClicks());
+        assertEquals(18L, summary.monthClicks());
+        assertEquals(50.0, summary.weekChangePercent());
+        assertEquals(50.0, summary.monthChangePercent());
+    }
 }
