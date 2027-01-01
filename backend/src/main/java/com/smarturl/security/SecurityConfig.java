@@ -40,7 +40,13 @@ public class SecurityConfig {
                         }))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
-                        .requestMatchers("/api/auth/**", "/actuator/health").permitAll()
+                        .requestMatchers(
+                                "/api/auth/**",
+                                "/actuator/health",
+                                "/actuator/health/**",
+                                "/livez",
+                                "/readyz")
+                        .permitAll()
                         .requestMatchers(HttpMethod.GET, "/{shortCode:[A-Za-z0-9_-]{4,40}}").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll())

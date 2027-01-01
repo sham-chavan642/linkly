@@ -1,0 +1,36 @@
+server:
+  shutdown: graceful
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+app:
+  kafka:
+    enabled: ${KAFKA_ENABLED:false}
+  jwt:
+    secret: ${JWT_SECRET}
+  public-base-url: ${PUBLIC_BASE_URL}
+  cors:
+    allowed-origin: ${FRONTEND_ORIGIN}
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+        add-additional-paths: true
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  structured:
+    format:
+      console: logstash
