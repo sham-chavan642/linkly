@@ -44,6 +44,7 @@ Docker Compose reads its values from the root `.env` file. For a local API run (
 | `MYSQL_USER` | Docker Compose | `smarturl` |
 | `MYSQL_PASSWORD` | Docker Compose | Required; choose a private value |
 | `MYSQL_ROOT_PASSWORD` | Docker Compose | Required; choose a private value |
+| `SPRING_PROFILES_ACTIVE` | Backend | `dev` in Docker Compose; use `prod` for production |
 | `DB_URL` | Backend | `jdbc:mysql://localhost:3306/smarturl?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` |
 | `DB_USERNAME` / `DB_PASSWORD` | Backend | `smarturl` / `smarturl-local` when running locally; set them to match your database |
 | `JWT_SECRET` | Backend | Required; at least 32 UTF-8 bytes |
@@ -51,9 +52,13 @@ Docker Compose reads its values from the root `.env` file. For a local API run (
 | `PUBLIC_BASE_URL` | Backend | `http://localhost:8080` locally; Compose defaults to `http://localhost` |
 | `FRONTEND_ORIGIN` | Backend | `http://localhost:5173` locally; Compose sets it to `PUBLIC_BASE_URL` |
 | `SERVER_PORT` | Backend | `8080` |
+| `KAFKA_ENABLED` | Backend | `false` locally; Compose enables Kafka |
+| `KAFKA_BOOTSTRAP_SERVERS` | Backend | `localhost:9092` locally; Compose uses `kafka:9092` |
 
 Never commit `.env` or `.env.*` files other than `.env.example`, or use the documented local-development database defaults in a public deployment.
 The Compose Nginx proxy limits `/api/auth/login` and `/api/auth/register` to 10 requests per minute per client IP, with a burst of 5; excess requests receive HTTP 429. Deployments that bypass this proxy must configure equivalent authentication rate limiting at their edge. Configure HTTPS before exposing the application publicly.
+
+The `dev` profile is the default for local runs and Docker Compose. Production deployments must set `SPRING_PROFILES_ACTIVE=prod`; that profile requires explicit database, JWT, public URL, and frontend origin settings and emits structured JSON logs. See the [AWS deployment guide](docs/aws-deployment.md) for the production environment.
 
 ## Run locally
 
@@ -180,4 +185,4 @@ Destinations must be valid HTTP or HTTPS URLs and may not include embedded user 
 
 Import the Postman collection, set `baseUrl`, `email`, and `password`, then register or log in first. The collection saves the returned JWT for protected requests.
 
-The project does not currently implement refresh tokens, billing, Redis caching, or Kafka analytics queues.
+The project does not currently implement refresh tokens, billing, or Redis caching. Kafka click-event processing is optional and can be disabled when no broker is configured.

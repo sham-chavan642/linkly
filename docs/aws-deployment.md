@@ -1,52 +1,57 @@
-# AWS deployment
+# AWS deployment readiness
 
-This deployment outline uses ECS Fargate for the API and web containers, Amazon RDS for MySQL, ECR for images, Cloud Map for private API discovery, and an HTTPS Application Load Balancer. Keep the database in private subnets and do not expose MySQL to the internet.
+This guide describes a deployment without creating AWS resources. The current application is prepared for ECS Fargate, Amazon RDS for MySQL, Amazon ECR, Cloud Map service discovery, and an HTTPS Application Load Balancer. Keep the API and database in private subnets.
 
-## 1. Prepare AWS resources
+## Architecture and network
 
-1. Create ECR repositories for `smarturl-api` and `smarturl-web`.
-2. Create an encrypted Amazon RDS for MySQL 8.4 instance in private subnets. For production, enable Multi-AZ, automated backups, and deletion protection.
-3. Configure security groups so RDS accepts port `3306` only from the API task security group.
-4. Create an ECS Fargate cluster, private task subnets with outbound access through a NAT gateway, an internet-facing Application Load Balancer, and an ACM TLS certificate for the application domain.
-5. Create a private AWS Cloud Map namespace and register the API ECS service as `smarturl-api`. Allow the web task security group to reach the API task security group on port `8080`.
+- Build and push separate `smarturl-api` and `smarturl-web` images to ECR. Use immutable release tags, such as a commit SHA.
+- Run the Nginx frontend as an ECS service on container port `8080`. Terminate HTTPS at the ALB and forward requests to the web task on port `8080`.
+- Run the API as a private ECS service on port `8080`, registered in a private Cloud Map namespace. Configure the web task's `API_UPSTREAM` with the API's private discovery name and port.
+- Run an encrypted Amazon RDS for MySQL 8.4 instance in private subnets. Permit inbound `3306` only from the API task security group. Enable backups, deletion protection, and Multi-AZ for production.
+- Permit ALB ingress only on `443` (and optionally `80` for redirect); permit web-to-API on `8080`; permit API-to-RDS on `3306`. Do not expose the database or API directly to the internet.
+- Give ECS task execution roles access only to pull the required ECR images and retrieve the task's named Secrets Manager secrets. Use private-subnet egress appropriate to ECR, secrets, logs, and application dependencies.
 
-## 2. Build and publish images
+Redis is not currently used by the application, so neither Compose nor AWS needs a Redis service. Add ElastiCache only alongside a future application change that actually uses it.
 
-Build from the repository root using a Linux-compatible Docker build environment. Authenticate Docker to ECR, then build:
+Kafka click-event processing is optional. When enabled in AWS, use a private Amazon MSK cluster and set `KAFKA_ENABLED=true` and `KAFKA_BOOTSTRAP_SERVERS` to its private broker endpoints. Configure TLS with `SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL=SSL`. Before production use, create the topic with the required availability settings: the application's topic declaration currently requests three partitions and one replica. If Kafka is not provisioned, keep `KAFKA_ENABLED=false`.
+
+## Build and publish images
+
+Build from the repository root in a Docker environment compatible with the ECS task architecture:
 
 ```powershell
-docker build -t smarturl-web:latest .
-docker build -t smarturl-api:latest .\backend
+docker build -t smarturl-web:<release> .
+docker build -t smarturl-api:<release> .\backend
 ```
 
-Tag each image with its ECR repository URI and a release identifier (prefer a commit SHA), then push it. Avoid deploying mutable `latest` tags in production.
+Authenticate Docker to ECR, tag each image with its ECR repository URI and immutable release identifier, then push. Do not deploy mutable `latest` tags. The frontend image listens on port `8080` as a non-root user; the API listens on port `8080` as UID `10001`.
 
-## 3. Configure secrets and services
+## Production configuration
 
-Store database credentials and a cryptographically random `JWT_SECRET` (at least 32 UTF-8 bytes) in AWS Secrets Manager. Inject them into the API ECS task as secrets, not plaintext task-definition values.
+Set `SPRING_PROFILES_ACTIVE=prod` on the API ECS task. The profile rejects implicit local database credentials and configures graceful shutdown, health probes, and structured JSON console logs.
 
-Configure the API container with:
+| Variable | Requirement |
+| --- | --- |
+| `SERVER_PORT` | `8080` |
+| `DB_URL` | `jdbc:mysql://<private-rds-endpoint>:3306/<database>?sslMode=VERIFY_IDENTITY&serverTimezone=UTC` |
+| `DB_USERNAME`, `DB_PASSWORD` | Inject from Secrets Manager |
+| `JWT_SECRET` | Inject from Secrets Manager; at least 32 UTF-8 bytes |
+| `PUBLIC_BASE_URL` | Public HTTPS application URL |
+| `FRONTEND_ORIGIN` | Exact public HTTPS frontend origin |
+| `KAFKA_ENABLED` | `false` unless using MSK |
+| `KAFKA_BOOTSTRAP_SERVERS` | Required when Kafka is enabled |
 
-- `SERVER_PORT=8080`
-- `DB_URL=jdbc:mysql://<private-rds-endpoint>:3306/<database>?useSSL=true&serverTimezone=UTC`
-- `DB_USERNAME` and `DB_PASSWORD` from Secrets Manager
-- `JWT_SECRET` from Secrets Manager
-- `PUBLIC_BASE_URL=https://<application-domain>`
-- `FRONTEND_ORIGIN=https://<application-domain>`
+Store database and JWT secrets in AWS Secrets Manager and inject them as ECS secrets, not plaintext task-definition environment values. Set the web task's `API_UPSTREAM` to the private Cloud Map API name and port, for example `smarturl-api.<private-namespace>:8080`.
 
-Configure the web container with `API_UPSTREAM=smarturl-api.<private-cloud-map-namespace>:8080`; use the actual Cloud Map service discovery name. Route the ALB to the web task on port `80` and keep the API service private. Nginx forwards `/api/` and short-code paths to the API service.
+The development profile remains the default for local runs and Docker Compose. Do not use its local database defaults in a public deployment. The API requires a correctly configured `DB_URL`; use TLS with hostname verification for RDS and do not enable public database access.
 
-Flyway applies versioned schema migrations when the API starts. For a database that already contains data, take and verify a backup and prepare a reviewed baseline/migration before deploying; the initial V1 migration is for a new empty database.
+## Health checks, migrations, and operations
 
-## 4. Production checks
+- Configure the API ECS container health check against `http://127.0.0.1:8080/readyz`. Spring Boot exposes `/livez` and `/readyz` on the application port in the production profile; the readiness group includes database health. `/actuator/health` is also available, with health details hidden.
+- Configure the web ECS container health check against `http://127.0.0.1:8080/healthz`. The ALB target group should use the web container port `8080` and its health endpoint.
+- Flyway applies versioned schema migrations when the API starts. Back up existing databases and review a migration/baseline plan before connecting any database with existing tables; the initial migration is for a new empty database.
+- Send ECS container logs to CloudWatch Logs, set retention, and configure alarms for unhealthy tasks, elevated API errors, and database health. API logs use structured JSON in the production profile. Nginx access logs omit client IP, query strings, referrers, and user-agent values.
+- Keep health details private, configure HTTPS and authentication rate limiting at the edge, and use resource limits and autoscaling targets based on observed load.
+- Run the CI checks and inspect the release images before updating ECS services. This repository does not automatically deploy images or create AWS resources.
 
-- Terminate TLS at the ALB with the ACM certificate and redirect HTTP to HTTPS.
-- Restrict ALB, ECS, and RDS security-group ingress to their required peers.
-- Enable RDS encryption, backups, monitoring, and a tested restore procedure.
-- Configure ECS health checks against `/actuator/health`; keep health details private.
-- Set CloudWatch log retention and alarms. Nginx access logs omit client IP, query strings, referrers, and user-agent values.
-- Set resource limits and autoscaling targets appropriate to observed traffic; keep the API and database in the same AWS region.
-- Rotate JWT and database secrets through Secrets Manager and roll ECS tasks after rotation.
-- Run the CI workflow and inspect the release image before updating the production ECS services.
-
-The application currently provides JWT access tokens and server-side revocation on logout/password change; it does not implement refresh tokens, billing, or background analytics queues.
+The application provides JWT access tokens and server-side revocation on logout/password change. It does not implement refresh tokens, billing, or Redis caching.
