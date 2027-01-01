@@ -1,24 +1,37 @@
 package com.smarturl.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.persistence.EntityNotFoundException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 class ApiExceptionHandlerTest {
     private final ApiExceptionHandler handler = new ApiExceptionHandler();
 
     @Test
-    void unexpectedErrorsReturnSanitizedInternalServerError() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void unexpectedErrorsReturnSanitizedInternalServerError(CapturedOutput output) {
+        String sensitiveDetail = "sensitive database detail";
         ResponseEntity<Map<String, String>> response =
-                handler.unexpected(new IllegalStateException("sensitive database detail"));
+                handler.unexpected(
+                        new IllegalStateException(sensitiveDetail),
+                        new MockHttpServletRequest("POST", "/api/auth/login"));
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
         assertEquals("An unexpected error occurred. Please try again.", response.getBody().get("message"));
+        assertTrue(output.getOut().contains("method=POST"));
+        assertTrue(output.getOut().contains("exceptionType=java.lang.IllegalStateException"));
+        assertFalse(output.getOut().contains(sensitiveDetail));
     }
 
     @Test

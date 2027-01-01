@@ -1,6 +1,7 @@
 package com.smarturl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -21,26 +22,40 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
+@ActiveProfiles("prod")
 @TestPropertySource(properties = {
-        "spring.datasource.url=jdbc:h2:mem:smarturl-integration;MODE=MySQL;DB_CLOSE_DELAY=-1",
+        "DB_URL=jdbc:h2:mem:smarturl-integration;MODE=MySQL;DB_CLOSE_DELAY=-1",
+        "DB_USERNAME=sa",
+        "DB_PASSWORD=",
         "spring.datasource.driver-class-name=org.h2.Driver",
-        "spring.datasource.username=sa",
-        "spring.datasource.password=",
         "spring.flyway.enabled=false",
         "spring.jpa.hibernate.ddl-auto=create-drop",
-        "app.jwt.secret=smarturl-integration-secret-with-more-than-32-bytes",
-        "app.public-base-url=http://localhost",
-        "app.cors.allowed-origin=http://localhost:5173"
+        "JWT_SECRET=smarturl-integration-secret-with-more-than-32-bytes",
+        "PUBLIC_BASE_URL=http://localhost",
+        "FRONTEND_ORIGIN=http://localhost:5173"
 })
 class SmartUrlApiIntegrationTest {
     @Autowired private TestRestTemplate restTemplate;
     @Autowired private MockMvc mockMvc;
     @LocalServerPort private int port;
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void exposesHealthProbesWithoutHealthDetails() {
+        for (String endpoint : List.of("/livez", "/readyz", "/actuator/health")) {
+            ResponseEntity<Map> response = restTemplate.getForEntity(url(endpoint), Map.class);
+
+            assertEquals(HttpStatus.OK, response.getStatusCode());
+            assertEquals("UP", response.getBody().get("status"));
+            assertFalse(response.getBody().containsKey("components"));
+        }
+    }
 
     @Test
     @SuppressWarnings("unchecked")

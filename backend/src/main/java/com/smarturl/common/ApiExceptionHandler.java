@@ -1,7 +1,8 @@
 package com.smarturl.common;
 
-import jakarta.validation.ConstraintViolationException;
 import jakarta.persistence.EntityNotFoundException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,8 +66,11 @@ public class ApiExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    ResponseEntity<Map<String, String>> unexpected(Exception exception) {
-        logger.error("Unexpected error while processing API request.", exception);
+    ResponseEntity<Map<String, String>> unexpected(Exception exception, HttpServletRequest request) {
+        logger.error(
+                "Unexpected API error method={} exceptionType={}",
+                request.getMethod(),
+                exception.getClass().getName());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(Map.of("message", "An unexpected error occurred. Please try again."));
     }
