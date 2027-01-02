@@ -54,9 +54,12 @@ Docker Compose reads its values from the root `.env` file. For a local API run (
 | `SERVER_PORT` | Backend | `8080` |
 | `KAFKA_ENABLED` | Backend | `false` locally; Compose enables Kafka |
 | `KAFKA_BOOTSTRAP_SERVERS` | Backend | `localhost:9092` locally; Compose uses `kafka:9092` |
+| `RATE_LIMIT_AUTH_MAX_REQUESTS` / `RATE_LIMIT_AUTH_WINDOW` | Backend | `10` / `1m` |
+| `RATE_LIMIT_URL_WRITE_MAX_REQUESTS` / `RATE_LIMIT_URL_WRITE_WINDOW` | Backend | `20` / `1m` |
+| `RATE_LIMIT_SENSITIVE_WRITE_MAX_REQUESTS` / `RATE_LIMIT_SENSITIVE_WRITE_WINDOW` | Backend | `30` / `1m` |
 
 Never commit `.env` or `.env.*` files other than `.env.example`, or use the documented local-development database defaults in a public deployment.
-The Compose Nginx proxy limits `/api/auth/login` and `/api/auth/register` to 10 requests per minute per client IP, with a burst of 5; excess requests receive HTTP 429. Deployments that bypass this proxy must configure equivalent authentication rate limiting at their edge. Configure HTTPS before exposing the application publicly.
+The API applies configurable fixed-window limits to authentication requests (10 per minute per client IP), URL writes (20 per minute per authenticated user), and other API writes (30 per minute per authenticated user); excess requests receive HTTP 429 with a JSON `message` and `Retry-After` header. The Compose Nginx proxy additionally limits `/api/auth/login` and `/api/auth/register` to 10 requests per minute per client IP, with a burst of 5. The API limiter is per application instance; multi-instance deployments must use a shared rate-limit store or enforce equivalent shared limits at the edge. Redis is not currently configured by this project. Configure HTTPS before exposing the application publicly.
 
 The `dev` profile is the default for local runs and Docker Compose. Production deployments must set `SPRING_PROFILES_ACTIVE=prod`; that profile requires explicit database, JWT, public URL, and frontend origin settings and emits structured JSON logs. See the [AWS deployment guide](docs/aws-deployment.md) for the production environment.
 
@@ -170,7 +173,7 @@ API errors use a JSON object with a `message` field, for example:
 {"message":"Enter a valid http or https URL."}
 ```
 
-Common statuses are `400 Bad Request` for invalid fields, parameters, or URL input; `401 Unauthorized` when credentials are incorrect or a bearer token is missing, invalid, expired, or revoked; `404 Not Found` for unknown resources or links not owned by the caller; `409 Conflict` for duplicate email/alias values; and `410 Gone` for disabled or expired short links. A request body that cannot be parsed also returns `400`. Authentication requests may be rate-limited by the Docker Compose Nginx proxy and receive `429 Too Many Requests`; deployments bypassing that proxy must provide equivalent edge rate limiting.
+Common statuses are `400 Bad Request` for invalid fields, parameters, or URL input; `401 Unauthorized` when credentials are incorrect or a bearer token is missing, invalid, expired, or revoked; `404 Not Found` for unknown resources or links not owned by the caller; `409 Conflict` for duplicate email/alias values; `410 Gone` for disabled or expired short links; and `429 Too Many Requests` when a configured API rate limit is exceeded.
 
 Destinations must be valid HTTP or HTTPS URLs and may not include embedded user information. Reserved aliases such as `login` and `register` are rejected. SmartURL redirects to the destination but never fetches it.
 
