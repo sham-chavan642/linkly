@@ -40,6 +40,16 @@ app:
     topic: ${KAFKA_CLICK_TOPIC:smarturl.click-events}
   jwt:
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  rate-limit:
+    auth:
+      max-requests: ${RATE_LIMIT_AUTH_MAX_REQUESTS:10}
+      window: ${RATE_LIMIT_AUTH_WINDOW:1m}
+    url-write:
+      max-requests: ${RATE_LIMIT_URL_WRITE_MAX_REQUESTS:20}
+      window: ${RATE_LIMIT_URL_WRITE_WINDOW:1m}
+    sensitive-write:
+      max-requests: ${RATE_LIMIT_SENSITIVE_WRITE_MAX_REQUESTS:30}
+      window: ${RATE_LIMIT_SENSITIVE_WRITE_WINDOW:1m}
 
 management:
   endpoints:

@@ -144,12 +144,13 @@ public class ShortUrlService {
         if (url.getExpiresAt() != null && !url.getExpiresAt().isAfter(Instant.now())) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link has expired.");
         }
+        String destination = validateRedirectDestination(url.getOriginalUrl());
         Instant clickedAt = Instant.now();
         if (urlRepository.registerClickIfUsable(url.getId(), clickedAt) == 0) {
             throw new ResponseStatusException(HttpStatus.GONE, "This short link is no longer available.");
         }
         clickEventPublisher.publish(url, clickedAt);
-        return url.getOriginalUrl();
+        return destination;
     }
 
     @Transactional(readOnly = true)
@@ -230,6 +231,9 @@ public class ShortUrlService {
 
     private String validateUrl(String value) {
         try {
+            if (value == null) {
+                throw new IllegalArgumentException();
+            }
             URI uri = URI.create(value.trim());
             String scheme = uri.getScheme();
             if (scheme == null || !(scheme.toLowerCase(Locale.ROOT).equals("http")
@@ -241,6 +245,14 @@ public class ShortUrlService {
             return uri.toASCIIString();
         } catch (IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid http or https URL.");
+        }
+    }
+
+    private String validateRedirectDestination(String value) {
+        try {
+            return validateUrl(value);
+        } catch (ResponseStatusException exception) {
+            throw new ResponseStatusException(HttpStatus.GONE, "This short link is no longer available.");
         }
     }
 }

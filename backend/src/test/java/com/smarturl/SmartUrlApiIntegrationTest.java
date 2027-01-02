@@ -59,9 +59,17 @@ class SmartUrlApiIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void protectsOwnedLinksFromUnauthenticatedAndOtherUserRequests() {
+    void protectsOwnedLinksAndCreationFromUnauthenticatedAndOtherUserRequests() {
         ResponseEntity<String> anonymousResponse = restTemplate.getForEntity(url("/api/urls"), String.class);
         assertEquals(HttpStatus.UNAUTHORIZED, anonymousResponse.getStatusCode());
+
+        ResponseEntity<Map> anonymousCreateResponse = restTemplate.exchange(
+                url("/api/urls"),
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("originalUrl", "https://example.com"), new HttpHeaders()),
+                Map.class);
+        assertEquals(HttpStatus.UNAUTHORIZED, anonymousCreateResponse.getStatusCode());
+        assertTrue(anonymousCreateResponse.getBody().containsKey("message"));
 
         ResponseEntity<Map> invalidTokenResponse = restTemplate.exchange(
                 url("/api/urls"),
@@ -101,16 +109,26 @@ class SmartUrlApiIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void rejectsMissingRequiredFieldsAndUnsupportedUrlSchemes() {
+    void rejectsMalformedAndUnsafeUrlDestinationsWithConsistentErrors() {
         String token = registerAndGetToken("validation-" + UUID.randomUUID() + "@example.com");
 
-        ResponseEntity<Map> invalidUrl = restTemplate.exchange(
-                url("/api/urls"),
-                HttpMethod.POST,
-                authenticated(token, Map.of("originalUrl", "ftp://example.com/file")),
-                Map.class);
-        assertEquals(HttpStatus.BAD_REQUEST, invalidUrl.getStatusCode());
-        assertTrue(invalidUrl.getBody().containsKey("message"));
+        for (String invalidDestination : List.of(
+                "ftp://example.com/file",
+                "javascript:alert(1)",
+                "file:///etc/passwd",
+                "https:///missing-host",
+                "https://example.com:",
+                "https://example.com:65536",
+                "https://example.com/%zz",
+                "https://user:password@example.com")) {
+            ResponseEntity<Map> invalidUrl = restTemplate.exchange(
+                    url("/api/urls"),
+                    HttpMethod.POST,
+                    authenticated(token, Map.of("originalUrl", invalidDestination)),
+                    Map.class);
+            assertEquals(HttpStatus.BAD_REQUEST, invalidUrl.getStatusCode(), invalidDestination);
+            assertEquals("Enter a valid http or https URL.", invalidUrl.getBody().get("message"));
+        }
 
         ResponseEntity<Map> createdLink = restTemplate.exchange(
                 url("/api/urls"),

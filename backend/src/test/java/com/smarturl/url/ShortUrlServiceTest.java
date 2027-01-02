@@ -149,12 +149,29 @@ class ShortUrlServiceTest {
     }
 
     @Test
+    void refusesUnsafeStoredDestinationWithoutRegisteringAClick() {
+        ShortUrl url = mock(ShortUrl.class);
+        when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
+        when(url.isActive()).thenReturn(true);
+        when(url.getExpiresAt()).thenReturn(null);
+        when(url.getOriginalUrl()).thenReturn("javascript:alert(1)");
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.recordClick("code1234"));
+
+        assertEquals(HttpStatus.GONE, error.getStatusCode());
+        verify(urlRepository, never()).registerClickIfUsable(any(), any());
+        verifyNoInteractions(clickEventPublisher, clickEventRepository);
+    }
+
+    @Test
     void doesNotRecordEventWhenLinkBecomesUnavailableDuringClick() {
         ShortUrl url = mock(ShortUrl.class);
         when(urlRepository.findByShortCode("code1234")).thenReturn(Optional.of(url));
         when(url.isActive()).thenReturn(true);
         when(url.getExpiresAt()).thenReturn(null);
         when(url.getId()).thenReturn(12L);
+        when(url.getOriginalUrl()).thenReturn("https://example.com");
         when(urlRepository.registerClickIfUsable(eq(12L), any(Instant.class))).thenReturn(0);
 
         ResponseStatusException error = assertThrows(ResponseStatusException.class,
