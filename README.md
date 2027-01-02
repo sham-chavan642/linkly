@@ -175,7 +175,7 @@ API errors use a JSON object with a `message` field, for example:
 
 Common statuses are `400 Bad Request` for invalid fields, parameters, or URL input; `401 Unauthorized` when credentials are incorrect or a bearer token is missing, invalid, expired, or revoked; `404 Not Found` for unknown resources or links not owned by the caller; `409 Conflict` for duplicate email/alias values; `410 Gone` for disabled or expired short links; and `429 Too Many Requests` when a configured API rate limit is exceeded.
 
-Destinations must be valid HTTP or HTTPS URLs and may not include embedded user information. Reserved aliases such as `login` and `register` are rejected. SmartURL redirects to the destination but never fetches it.
+Destinations must be valid HTTP or HTTPS URLs and may not include embedded user information. Reserved aliases such as `login` and `register` are rejected. SmartURL revalidates the stored destination before redirecting, refuses malformed or unsafe legacy targets with `410 Gone`, and never fetches destinations.
 
 ## Checks
 
